@@ -53,4 +53,9 @@ else
   echo "  sudo sistem-panel token create --name <nombre-nodo> --domain <tu-dominio-panel>"
   echo "  sudo sistem-panel token list"
   echo "  sudo sistem-panel token delete <key_id_o_nombre>"
+  echo ""
+  echo "Bot de Telegram opcional:"
+  echo "  sudo sistem-panel telegram enable --token <BOT_TOKEN>"
+  echo "  sudo sistem-panel telegram status"
+  echo "  sudo sistem-panel telegram disable"
 fi

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -19,13 +20,16 @@ import (
 	"github.com/manuelbernalcarvajal/Sistem/internal/panel"
 	"github.com/manuelbernalcarvajal/Sistem/internal/protocol"
 	"github.com/manuelbernalcarvajal/Sistem/internal/security"
+	"github.com/manuelbernalcarvajal/Sistem/internal/telegram"
 )
 
 var Version = "0.1.0-dev"
 
 const (
-	defaultStatePath  = "/var/lib/sistem-panel/state.json"
-	defaultConfigPath = "/etc/sistem/panel.json"
+	defaultStatePath         = "/var/lib/sistem-panel/state.json"
+	defaultConfigPath        = "/etc/sistem/panel.json"
+	defaultTelegramCfgPath   = "/etc/sistem/telegram.json"
+	defaultTelegramStatePath = "/var/lib/sistem-panel/telegram_state.json"
 )
 
 type PanelConfig struct {
@@ -45,6 +49,8 @@ func main() {
 		cmdServe(os.Args[2:])
 	case "token":
 		cmdToken(os.Args[2:])
+	case "telegram":
+		cmdTelegram(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("sistem-panel %s\n", Version)
 	case "help", "-h", "--help":
@@ -64,6 +70,9 @@ Usage:
   sistem-panel token create --name <node-name> [--domain <panel-domain>]
   sistem-panel token list
   sistem-panel token delete <key_id_or_name>
+  sistem-panel telegram enable --token <bot_token>
+  sistem-panel telegram disable
+  sistem-panel telegram status
   sistem-panel version`)
 }
 
@@ -189,6 +198,16 @@ func cmdServe(args []string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if tgCfg, err := telegram.LoadConfig(defaultTelegramCfgPath); err == nil && tgCfg.Enabled && tgCfg.Token != "" {
+		tgClient := telegram.NewClient(tgCfg.Token)
+		if bot, err := telegram.NewBot(tgClient, store, defaultTelegramStatePath); err != nil {
+			log.Printf("Failed to initialize Telegram bot: %v", err)
+		} else {
+			log.Printf("Starting optional Telegram bot (@%s)", tgCfg.Username)
+			go bot.Run(ctx)
+		}
+	}
 
 	go func() {
 		log.Printf("sistem-panel %s listening on %s (base=%q api=%q)", Version, *listen, baseDom, apiDom)
@@ -369,4 +388,77 @@ func loadPanelConfig() PanelConfig {
 		cfg.Listen = ":8080"
 	}
 	return cfg
+}
+
+func cmdTelegram(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: sistem-panel telegram <enable|disable|status>")
+		os.Exit(1)
+	}
+
+	switch args[0] {
+	case "enable":
+		fs := flag.NewFlagSet("telegram enable", flag.ExitOnError)
+		token := fs.String("token", "", "Telegram Bot API token from @BotFather")
+		_ = fs.Parse(args[1:])
+
+		tok := strings.TrimSpace(*token)
+		if tok == "" {
+			fmt.Fprintln(os.Stderr, "Error: --token is required")
+			os.Exit(1)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		client := telegram.NewClient(tok)
+		me, err := client.GetMe(ctx)
+		if err != nil {
+			log.Fatalf("Invalid Telegram token (getMe failed): %v", err)
+		}
+
+		cfg := telegram.Config{
+			Enabled:  true,
+			Token:    tok,
+			Username: me.Username,
+		}
+		if err := telegram.SaveConfig(defaultTelegramCfgPath, cfg); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultTelegramCfgPath, err)
+		}
+		fmt.Printf("Telegram bot enabled: @%s\n", me.Username)
+		if _, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command("systemctl", "restart", "sistem-panel").Run()
+		}
+
+	case "disable":
+		cfg, err := telegram.LoadConfig(defaultTelegramCfgPath)
+		if err != nil && !os.IsNotExist(err) {
+			log.Fatalf("Failed to read %s: %v", defaultTelegramCfgPath, err)
+		}
+		cfg.Enabled = false
+		cfg.Token = ""
+		if err := telegram.SaveConfig(defaultTelegramCfgPath, cfg); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultTelegramCfgPath, err)
+		}
+		fmt.Println("Telegram bot disabled.")
+		if _, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command("systemctl", "restart", "sistem-panel").Run()
+		}
+
+	case "status":
+		cfg, err := telegram.LoadConfig(defaultTelegramCfgPath)
+		if err != nil || !cfg.Enabled || cfg.Token == "" {
+			fmt.Println("Telegram Bot:    disabled")
+			return
+		}
+		fmt.Printf("Telegram Bot:    enabled (@%s)\n", cfg.Username)
+		if store, err := panel.NewStore(defaultStatePath); err == nil {
+			if bot, err := telegram.NewBot(telegram.NewClient(cfg.Token), store, defaultTelegramStatePath); err == nil {
+				fmt.Printf("Subscribed:      %d chats/groups\n", bot.SubscribedCount())
+			}
+		}
+
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown telegram subcommand: %s\n", args[0])
+		os.Exit(1)
+	}
 }

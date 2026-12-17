@@ -12,9 +12,10 @@ Sistema 100% automático en **Go** para hosts **Incus** y sus contenedores/VMs D
 
 2. **`sistem-panel`** (para el 2º contenedor):
    - Gestiona tokens de inicialización por CLI (`create`, `list`, `delete`).
-   - Enruta por cabecera `Host`:
-     - `<tu-dominio>` → Panel de estado web (solo lectura, auto-refresco).
-     - `api.<tu-dominio>` → Endpoint `POST /v1/report` que solo acepta peticiones firmadas por un token activo.
+   - Enruta por cabecera `Host` / ruta `/api-v1/report`:
+     - `<tu-dominio>` → Panel de estado web (solo lectura, auto-refresco, sin datos sensibles).
+     - `POST /api-v1/report` → Endpoint firmado HMAC-SHA256 que solo acepta peticiones de tokens activos.
+   - Bot de Telegram opcional (`sistem-panel telegram enable --token <BOT_TOKEN>`): mantiene un mensaje de estado editado en vivo (`editMessageText`) y envía avisos 4h antes de las actualizaciones sin solapar el estado.
 
 ## Instalación rápida
 
