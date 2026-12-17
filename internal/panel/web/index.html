@@ -125,9 +125,15 @@
     }
 
     function barClass(usedPct) {
-      if (usedPct >= 90) return 'bar-fill bar-err';
-      if (usedPct >= 75) return 'bar-fill bar-warn';
+      if (usedPct >= 80) return 'bar-fill bar-err';
+      if (usedPct >= 50) return 'bar-fill bar-warn';
       return 'bar-fill';
+    }
+
+    function usageLevel(pct, warnAt, highAt) {
+      if (pct >= highAt) return { label: 'Alto', color: 'var(--err)' };
+      if (pct >= warnAt) return { label: 'Normal', color: 'var(--warn)' };
+      return { label: 'Bajo', color: 'var(--ok)' };
     }
 
     async function loadStatus() {
@@ -159,28 +165,31 @@
           const r = n.report || {};
           const ramUsedPct = r.ram_total_bytes ? Math.round(((r.ram_total_bytes - r.ram_usable_bytes) / r.ram_total_bytes) * 100) : 0;
           const diskUsedPct = r.disk_total_bytes ? Math.round(((r.disk_total_bytes - r.disk_usable_bytes) / r.disk_total_bytes) * 100) : 0;
+          const cpuPct = Math.round(r.cpu_usage_pct || 0);
+          const ramLvl = usageLevel(ramUsedPct, 50, 80);
+          const cpuLvl = usageLevel(cpuPct, 40, 75);
           return `
             <article class="node-card">
               <div class="node-head">
                 <div>
                   <div class="node-name">${n.name}</div>
-                  <div class="node-meta">${r.hostname || '-'} · ${r.os || 'Linux'} (${r.arch || '-'}) · v${r.agent_version || '?'}</div>
                 </div>
                 <span class="badge ${n.online ? 'badge-ok' : 'badge-err'}">${n.online ? 'Online' : 'Offline'}</span>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>RAM Usable</span><span>${fmtBytes(r.ram_usable_bytes)} / ${fmtBytes(r.ram_total_bytes)} (${ramUsedPct}% usado)</span></div>
+                <div class="metric-row"><span>Uso de RAM</span><span style="color:${ramLvl.color};font-weight:600">${ramLvl.label}</span></div>
                 <div class="bar-bg"><div class="${barClass(ramUsedPct)}" style="width:${ramUsedPct}%"></div></div>
+              </div>
+
+              <div class="metric">
+                <div class="metric-row"><span>Uso de CPU</span><span style="color:${cpuLvl.color};font-weight:600">${cpuLvl.label}</span></div>
+                <div class="bar-bg"><div class="${barClass(cpuPct)}" style="width:${cpuPct}%"></div></div>
               </div>
 
               <div class="metric">
                 <div class="metric-row"><span>Disco Usable</span><span>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)} (${diskUsedPct}% usado)</span></div>
                 <div class="bar-bg"><div class="${barClass(diskUsedPct)}" style="width:${diskUsedPct}%"></div></div>
-              </div>
-
-              <div class="metric">
-                <div class="metric-row"><span>Uso CPU / Load</span><span>${(r.cpu_usage_pct || 0).toFixed(1)}% · load ${(r.load_avg_1 || 0).toFixed(2)} · up ${fmtUptime(r.uptime_seconds)}</span></div>
               </div>
 
               <div class="footer-info">
