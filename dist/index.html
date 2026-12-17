@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistem APT Repository</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0b0f17; color: #e6edf7; line-height: 1.6;
+      max-width: 860px; margin: 2.5rem auto; padding: 0 1.25rem;
+    }
+    h1, h2 { color: #fff; margin-top: 1.75rem; }
+    h1 { font-size: 1.6rem; border-bottom: 1px solid #263147; padding-bottom: 0.6rem; }
+    h2 { font-size: 1.15rem; }
+    p, li { color: #b6c3d8; }
+    pre {
+      background: #131926; border: 1px solid #263147; border-radius: 8px;
+      padding: 1rem; overflow-x: auto; color: #e6edf7; font-size: 0.88rem;
+    }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .tag {
+      display: inline-block; background: rgba(59,130,246,0.15); color: #60a5fa;
+      border: 1px solid rgba(59,130,246,0.3); border-radius: 999px;
+      padding: 0.15rem 0.6rem; font-size: 0.78rem; margin-left: 0.4rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sistem — Repositorio APT Oficial <span class="tag">amd64 / arm64</span></h1>
+  <p>Repositorio APT para <strong>sistem-agent</strong> (actualizaciones nocturnas desatendidas + telemetría firmada) y <strong>sistem-panel</strong> (panel de estado web + receptor API).</p>
+
+  <h2>1. Instalación rápida (1 comando)</h2>
+  <p><strong>En el host Incus y contenedores/VMs cliente (<code>sistem-agent</code>):</strong></p>
+  <pre><code>curl -fsSL https://adminserver.codigosmonarquicos.workers.dev/install.sh | sudo bash</code></pre>
+
+  <p><strong>En el 2º contenedor dedicado al Panel de Estado (<code>sistem-panel</code>):</strong></p>
+  <pre><code>curl -fsSL https://adminserver.codigosmonarquicos.workers.dev/install.sh | sudo bash -s -- panel</code></pre>
+
+  <h2>2. Instalación manual del APT</h2>
+  <pre><code>sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://adminserver.codigosmonarquicos.workers.dev/apt/pubkey.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/sistem-archive-keyring.gpg
+echo "deb [signed-by=/etc/apt/keyrings/sistem-archive-keyring.gpg] https://adminserver.codigosmonarquicos.workers.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/sistem.list
+sudo apt-get update
+sudo apt-get install -y sistem-agent   # o sistem-panel</code></pre>
+
+  <h2>3. Gestión de tokens en el Panel (2º contenedor)</h2>
+  <p>El panel sirve la web en <code>https://tu-dominio</code> y recibe datos firmados en <code>https://api.tu-dominio</code> (puerto local por defecto <code>:8080</code> para Cloudflare Tunnel / proxy inverso).</p>
+  <pre><code># Crear un token para un nodo
+sudo sistem-panel token create --name incus-host-01 --domain status.tudominio.com
+
+# Listar tokens activos
+sudo sistem-panel token list
+
+# Borrar / revocar un token (deja de aceptar datos inmediatamente)
+sudo sistem-panel token delete incus-host-01</code></pre>
+
+  <h2>4. Vincular un cliente (Host o VM/Contenedor)</h2>
+  <pre><code>sudo sistem-agent link --domain status.tudominio.com --token &lt;TOKEN_GENERADO&gt;
+sistem-agent status</code></pre>
+</body>
+</html>

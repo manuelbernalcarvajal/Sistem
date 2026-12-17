@@ -1,0 +1,51 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64 arm64
+Codename: stable
+Components: main
+Date: Thu, 17 Dec 2026 17:52:29 +0000
+Description: APT repository for sistem-agent and sistem-panel
+Label: Sistem APT Repository
+Origin: Sistem
+Suite: stable
+MD5Sum:
+ 75307a61a4863252a4a73c851027edb2              219 Release
+ 8d07976bd34d53537a28ca58e644b0c6             1307 main/binary-amd64/Packages
+ 0e01356542e236076f832633983b9f6f              720 main/binary-amd64/Packages.gz
+ 5f4787f09d7fb28475d81f2294b3b4b7             1307 main/binary-arm64/Packages
+ 08a74e6c77afccde3a23000407b2b5d5              719 main/binary-arm64/Packages.gz
+SHA1:
+ 7bb0c75481f774d5264aa229d1f41182301dd7d0              219 Release
+ dbd37e2a1fde892537c304e77da824185dd3990b             1307 main/binary-amd64/Packages
+ 13a6b63e9f5bd254177b41529dc1235f860780f4              720 main/binary-amd64/Packages.gz
+ f29e43265dcb840a76292470ef1d6c866e9ea583             1307 main/binary-arm64/Packages
+ 2a60798b4a1f87105bfebd69f5be4f11f8e91a2c              719 main/binary-arm64/Packages.gz
+SHA256:
+ 79b457c16a1e6eeb9b4691a9c3227638089b7cbcf07ddc8d980f867cc0aa3d24              219 Release
+ d6d3a926a5e73b66b1f355e16e66654cab15dbc1cf731be69d29cfb2f4994b57             1307 main/binary-amd64/Packages
+ 942037d9d722d0a5e8a8b5b33e541c4ae3dbe984c66bbed0e62dae93a76cfcfa              720 main/binary-amd64/Packages.gz
+ a4b3ac0da3de158b9f422010149fa227fdacd997e0b9c4016f96f7e79801b904             1307 main/binary-arm64/Packages
+ 22fdabf4febb6ac5feb8056125924c465d14ee2cb2c3251dc6fbfa35ef9bdb96              719 main/binary-arm64/Packages.gz
+SHA512:
+ 3319cf159341201536b8df90aab2c94eee2738973b7af53de307b818e996bebbb322ea2b9c5c00d95b17cd164831d8e1262f65c139436dfd63696db075d3c9a7              219 Release
+ 5b58a00e8da9a38ee1029278cd59e30b84e47655749323e45f0184db890b68ddb0a3e133e0fcd74b50a42af461b5e03446d069065990885eeb51a4f08283e4fb             1307 main/binary-amd64/Packages
+ 1c8b77466f089083949a745c9da2806233ea3798f6c4b6162693d5839fbba8f99ab5e6747a522b78544a5cedc0225a6186c58c63498a2371a172858185a57e90              720 main/binary-amd64/Packages.gz
+ 669c8a8b38bd593b629f5586abd16cb09beed8963a0c4b38b53203df506bef5c55775d311fb8ab99016cec26e6291d275dce404ea39106ab77cf2de6c9d48a2e             1307 main/binary-arm64/Packages
+ 58060bb2947f3091ed61c5440d8ce9bb0d5922535158688972fa43be0a2d922e7e7820c4e3bcd7df103d4937c514459b78f8de43cfdbad47089b35bbcf284d24              719 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEosjczRDkZOdCb3SOsSfRbBXGjiAFAmskIV4ACgkQsSfRbBXG
+jiBX9RAAqiLBUTPPdWc12KyPvFo9mnIPSPaw8VTnfBsFuzHoCtREYDY46fsIBnOv
+KL5oGJRaIk33VI2cAgkyO6oK304+NGZW01/0SIYi9bQm00J6xNgfY9tXuky2PwZ/
+A9kQgENuk7eFSCnExoUQqNRLUyG/sFRXKQMHXSuPBMMyLfrxXGEhVrhVoiGLbOkm
+BEknsG6eIVomU2YIr6IPn2fO2tBwajS2vL/AlcgKL128KceCHQPchDW1AYFrZ2uO
+0/sc63K5nvXVMDEZlMvKDLI4RAyWWEs7PB8OTmGwQeN1q1FRX69Vy8u3ByJiT3vI
+O9WyUFdQXVpRqG9NSNrQmhilOM0Q/nND+ON7pYGfYI24FXz0TcruDD031clRW1w0
+BJgrqKQAyExq0X10xpfZeboF9ZyxlJzyu2ZUDwkTNJntVsSqOxDxJ4xNXrUoEEYA
+DvHuy5Js3n4nHd35ebMfx8MnrcTxj4zD/2npbn6ONdv2Nu76cB16dqsrVYIOB77j
+foL99C0AByTC3fRBrJzODq45tbbW/T684yfM2fKt2+j7r3H3Pr9p8yxEWtPbaW62
+N7Ej0b3FQQjYf1irTDLaOpaPTLRSHLLN7qkqjqCwDRJZFBUxdFA/le9vI/sn9aHh
++9EciMNJb8IACC5wX8XvLqWxgW2w/sn60MPcsAJzyM75xQcpirU=
+=cMxp
+-----END PGP SIGNATURE-----

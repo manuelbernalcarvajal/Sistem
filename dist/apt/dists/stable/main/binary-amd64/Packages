@@ -1,0 +1,30 @@
+Package: sistem-agent
+Architecture: amd64
+Version: 0.1.4
+Priority: optional
+Section: admin
+Maintainer: Manuel Bernal Carvajal <manuel@codigosmonarquicos.dev>
+Depends: apt, ca-certificates
+Filename: pool/main/s/sistem-agent/sistem-agent_0.1.4_amd64.deb
+Size: 2242450
+MD5sum: 550dcde2d4dc5f3a4ca002c9dec4d893
+SHA1: 505bb0fdafca2d20594e708abe7c9724a4076d0c
+SHA256: 84e952161799de0f4abd996fd032160cd39ec455ffa16d4a5ca2deb290f1e2e5
+SHA512: 92f00707abeaa0b4851a2dacb091b32693eb7da1cd1b022d6569aa13573a24b161366c1df2c41c5ba1f49d0cb5affe6c70c8b27821e1a549fb8d5487ca14bdb8
+Description: Unattended nighttime APT updater and signed telemetry client for Incus hosts and containers
+
+Package: sistem-panel
+Architecture: amd64
+Version: 0.1.4
+Priority: optional
+Section: admin
+Maintainer: Manuel Bernal Carvajal <manuel@codigosmonarquicos.dev>
+Depends: ca-certificates
+Filename: pool/main/s/sistem-panel/sistem-panel_0.1.4_amd64.deb
+Size: 2129010
+MD5sum: a681e5ef00b5f3c47bba48edde456f0b
+SHA1: 70a4f4c219aba08e9925e1450e8d266bee3467b4
+SHA256: 5decbca9c7dc5e66822eb63a093701efdc0b4d5e3af96cef2f4ac87367f54797
+SHA512: 44725466e98af17b26605cf3d5bd204bbf73398d1b48c443593503db382a35ea6aa86b4fe55c8c7bd87450ac5e9647259fabc98c9988409fab784be7504f2adf
+Description: Status dashboard and signed telemetry receiver for Sistem nodes
+
