@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+mkdir -p /etc/sistem /var/lib/sistem-panel
+chmod 0750 /etc/sistem /var/lib/sistem-panel
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  systemctl enable sistem-panel.service || true
+  systemctl restart sistem-panel.service || true
+fi

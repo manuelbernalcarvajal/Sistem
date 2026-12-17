@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistem — Estado de Infraestructura</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #131926;
+      --surface-2: #1b2333;
+      --border: #263147;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --accent: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 2rem 1.25rem;
+    }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 1rem; margin-bottom: 1.75rem;
+      padding-bottom: 1rem; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    .summary {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 1rem; margin-bottom: 1.75rem;
+    }
+    .stat-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 1rem 1.2rem;
+    }
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-value { font-size: 1.6rem; font-weight: 700; margin-top: 0.25rem; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 1rem;
+    }
+    .node-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.2rem; display: flex; flex-direction: column; gap: 0.9rem;
+    }
+    .node-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
+    .node-name { font-size: 1.05rem; font-weight: 600; }
+    .node-meta { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
+    .badge {
+      font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.6rem;
+      border-radius: 999px; white-space: nowrap;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--ok); border: 1px solid rgba(34, 197, 94, 0.3); }
+    .badge-err { background: rgba(239, 68, 68, 0.15); color: var(--err); border: 1px solid rgba(239, 68, 68, 0.3); }
+    .metric { display: flex; flex-direction: column; gap: 0.3rem; }
+    .metric-row { display: flex; justify-content: space-between; font-size: 0.83rem; }
+    .metric-row span:first-child { color: var(--muted); }
+    .bar-bg {
+      height: 7px; background: var(--surface-2); border-radius: 999px; overflow: hidden;
+    }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
+    .bar-warn { background: var(--warn); }
+    .bar-err { background: var(--err); }
+    .footer-info {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;
+      padding-top: 0.7rem; border-top: 1px solid var(--border);
+      font-size: 0.78rem; color: var(--muted);
+    }
+    .footer-info strong { color: var(--text); font-weight: 500; display: block; }
+    .empty {
+      background: var(--surface); border: 1px dashed var(--border);
+      border-radius: 12px; padding: 2.5rem; text-align: center; color: var(--muted);
+    }
+    code { background: var(--surface-2); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.82rem; color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Sistem — Panel de Estado</h1>
+        <div class="subtitle">Monitorización segura y actualizaciones nocturnas desatendidas</div>
+      </div>
+      <div class="subtitle" id="last-refresh">Actualizando...</div>
+    </header>
+
+    <section class="summary">
+      <div class="stat-card"><div class="stat-label">Nodos Registrados</div><div class="stat-value" id="sum-total">-</div></div>
+      <div class="stat-card"><div class="stat-label">En Línea</div><div class="stat-value" id="sum-online" style="color:var(--ok)">-</div></div>
+      <div class="stat-card"><div class="stat-label">Fuera de Línea</div><div class="stat-value" id="sum-offline" style="color:var(--err)">-</div></div>
+      <div class="stat-card"><div class="stat-label">Actualizaciones Pendientes</div><div class="stat-value" id="sum-updates" style="color:var(--warn)">-</div></div>
+    </section>
+
+    <main id="nodes-container" class="grid"></main>
+  </div>
+
+  <script>
+    function fmtBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+      const i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), units.length - 1);
+      return (b / Math.pow(1024, i)).toFixed(1) + ' ' + units[i];
+    }
+
+    function fmtUptime(sec) {
+      if (!sec) return '0m';
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      return (d > 0 ? d + 'd ' : '') + h + 'h ' + m + 'm';
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return '-';
+      const d = new Date(iso);
+      return d.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    function barClass(usedPct) {
+      if (usedPct >= 90) return 'bar-fill bar-err';
+      if (usedPct >= 75) return 'bar-fill bar-warn';
+      return 'bar-fill';
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        const nodes = await res.json();
+
+        let online = 0, offline = 0, updates = 0;
+        nodes.forEach(n => {
+          if (n.online) online++; else offline++;
+          updates += (n.report && n.report.pending_updates) || 0;
+        });
+
+        document.getElementById('sum-total').textContent = nodes.length;
+        document.getElementById('sum-online').textContent = online;
+        document.getElementById('sum-offline').textContent = offline;
+        document.getElementById('sum-updates').textContent = updates;
+        document.getElementById('last-refresh').textContent = 'Última lectura: ' + new Date().toLocaleTimeString('es-ES');
+
+        const container = document.getElementById('nodes-container');
+        if (nodes.length === 0) {
+          container.className = '';
+          container.innerHTML = `<div class="empty">No hay nodos reportando todavía.<br/><br/>Crea un token en este servidor con <code>sistem-panel token create --name mi-nodo</code> y vincúlalo en el cliente con <code>sistem-agent link</code>.</div>`;
+          return;
+        }
+
+        container.className = 'grid';
+        container.innerHTML = nodes.map(n => {
+          const r = n.report || {};
+          const ramUsedPct = r.ram_total_bytes ? Math.round(((r.ram_total_bytes - r.ram_usable_bytes) / r.ram_total_bytes) * 100) : 0;
+          const diskUsedPct = r.disk_total_bytes ? Math.round(((r.disk_total_bytes - r.disk_usable_bytes) / r.disk_total_bytes) * 100) : 0;
+          return `
+            <article class="node-card">
+              <div class="node-head">
+                <div>
+                  <div class="node-name">${n.name}</div>
+                  <div class="node-meta">${r.hostname || '-'} · ${r.os || 'Linux'} (${r.arch || '-'}) · v${r.agent_version || '?'}</div>
+                </div>
+                <span class="badge ${n.online ? 'badge-ok' : 'badge-err'}">${n.online ? 'Online' : 'Offline'}</span>
+              </div>
+
+              <div class="metric">
+                <div class="metric-row"><span>RAM Usable</span><span>${fmtBytes(r.ram_usable_bytes)} / ${fmtBytes(r.ram_total_bytes)} (${ramUsedPct}% usado)</span></div>
+                <div class="bar-bg"><div class="${barClass(ramUsedPct)}" style="width:${ramUsedPct}%"></div></div>
+              </div>
+
+              <div class="metric">
+                <div class="metric-row"><span>Disco Usable</span><span>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)} (${diskUsedPct}% usado)</span></div>
+                <div class="bar-bg"><div class="${barClass(diskUsedPct)}" style="width:${diskUsedPct}%"></div></div>
+              </div>
+
+              <div class="metric">
+                <div class="metric-row"><span>Uso CPU / Load</span><span>${(r.cpu_usage_pct || 0).toFixed(1)}% · load ${(r.load_avg_1 || 0).toFixed(2)} · up ${fmtUptime(r.uptime_seconds)}</span></div>
+              </div>
+
+              <div class="footer-info">
+                <div>Próxima actualización<strong>${fmtDate(r.next_update_at)} (${r.timezone || 'UTC'})</strong></div>
+                <div>Pendientes / Última<strong>${r.pending_updates || 0} paq. · ${r.last_update_status || 'sin historial'}</strong></div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      } catch (e) {
+        document.getElementById('last-refresh').textContent = 'Error al cargar estado';
+      }
+    }
+
+    loadStatus();
+    setInterval(loadStatus, 30000);
+  </script>
+</body>
+</html>

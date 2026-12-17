@@ -1,0 +1,19 @@
+/install.sh
+  Content-Type: text/x-shellscript; charset=utf-8
+  Cache-Control: public, max-age=300
+
+/apt/pubkey.gpg
+  Content-Type: application/pgp-keys
+  Cache-Control: public, max-age=3600
+
+/apt/dists/*
+  Cache-Control: public, max-age=60, must-revalidate
+
+/apt/pool/*.deb
+  Content-Type: application/vnd.debian.binary-package
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
