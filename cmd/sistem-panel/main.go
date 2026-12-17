@@ -289,15 +289,64 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		type publicNodeStatus struct {
+			Name             string    `json:"name"`
+			Online           bool      `json:"online"`
+			LastSeenAt       time.Time `json:"last_seen_at"`
+			RAMLevel         string    `json:"ram_level"`
+			RAMUsedPct       int       `json:"ram_used_pct"`
+			CPULevel         string    `json:"cpu_level"`
+			CPUUsedPct       int       `json:"cpu_used_pct"`
+			DiskTotalBytes   uint64    `json:"disk_total_bytes"`
+			DiskUsableBytes  uint64    `json:"disk_usable_bytes"`
+			Timezone         string    `json:"timezone"`
+			PendingUpdates   int       `json:"pending_updates"`
+			NextUpdateAt     time.Time `json:"next_update_at"`
+			LastUpdateStatus string    `json:"last_update_status,omitempty"`
+		}
+		public := make([]publicNodeStatus, 0, len(nodes))
+		for _, n := range nodes {
+			r := n.Report
+			ramPct := 0
+			if r.RAMTotalBytes > 0 {
+				ramPct = int(((r.RAMTotalBytes - r.RAMUsableBytes) * 100) / r.RAMTotalBytes)
+			}
+			cpuPct := int(r.CPUUsagePct + 0.5)
+			public = append(public, publicNodeStatus{
+				Name:             n.Name,
+				Online:           n.Online,
+				LastSeenAt:       n.LastSeenAt,
+				RAMLevel:         usageLevelLabel(ramPct, 50, 80),
+				RAMUsedPct:       ramPct,
+				CPULevel:         usageLevelLabel(cpuPct, 40, 75),
+				CPUUsedPct:       cpuPct,
+				DiskTotalBytes:   r.DiskTotalBytes,
+				DiskUsableBytes:  r.DiskUsableBytes,
+				Timezone:         r.Timezone,
+				PendingUpdates:   r.PendingUpdates,
+				NextUpdateAt:     r.NextUpdateAt,
+				LastUpdateStatus: r.LastUpdateStatus,
+			})
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(nodes)
+		_ = json.NewEncoder(w).Encode(public)
 	case "/healthz":
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func usageLevelLabel(pct, warnAt, highAt int) string {
+	if pct >= highAt {
+		return "Alto"
+	}
+	if pct >= warnAt {
+		return "Normal"
+	}
+	return "Bajo"
 }
 
 func stripPort(host string) string {

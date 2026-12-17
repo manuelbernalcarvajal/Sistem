@@ -144,7 +144,7 @@
         let online = 0, offline = 0, updates = 0;
         nodes.forEach(n => {
           if (n.online) online++; else offline++;
-          updates += (n.report && n.report.pending_updates) || 0;
+          updates += n.pending_updates || 0;
         });
 
         document.getElementById('sum-total').textContent = nodes.length;
@@ -160,14 +160,12 @@
           return;
         }
 
+        const levelColor = { 'Bajo': 'var(--ok)', 'Normal': 'var(--warn)', 'Alto': 'var(--err)' };
         container.className = 'grid';
         container.innerHTML = nodes.map(n => {
-          const r = n.report || {};
-          const ramUsedPct = r.ram_total_bytes ? Math.round(((r.ram_total_bytes - r.ram_usable_bytes) / r.ram_total_bytes) * 100) : 0;
-          const diskUsedPct = r.disk_total_bytes ? Math.round(((r.disk_total_bytes - r.disk_usable_bytes) / r.disk_total_bytes) * 100) : 0;
-          const cpuPct = Math.round(r.cpu_usage_pct || 0);
-          const ramLvl = usageLevel(ramUsedPct, 50, 80);
-          const cpuLvl = usageLevel(cpuPct, 40, 75);
+          const ramUsedPct = n.ram_used_pct || 0;
+          const cpuPct = n.cpu_used_pct || 0;
+          const diskUsedPct = n.disk_total_bytes ? Math.round(((n.disk_total_bytes - n.disk_usable_bytes) / n.disk_total_bytes) * 100) : 0;
           return `
             <article class="node-card">
               <div class="node-head">
@@ -178,23 +176,23 @@
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Uso de RAM</span><span style="color:${ramLvl.color};font-weight:600">${ramLvl.label}</span></div>
+                <div class="metric-row"><span>Uso de RAM</span><span style="color:${levelColor[n.ram_level] || 'var(--ok)'};font-weight:600">${n.ram_level || 'Bajo'}</span></div>
                 <div class="bar-bg"><div class="${barClass(ramUsedPct)}" style="width:${ramUsedPct}%"></div></div>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Uso de CPU</span><span style="color:${cpuLvl.color};font-weight:600">${cpuLvl.label}</span></div>
+                <div class="metric-row"><span>Uso de CPU</span><span style="color:${levelColor[n.cpu_level] || 'var(--ok)'};font-weight:600">${n.cpu_level || 'Bajo'}</span></div>
                 <div class="bar-bg"><div class="${barClass(cpuPct)}" style="width:${cpuPct}%"></div></div>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Disco Usable</span><span>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)} (${diskUsedPct}% usado)</span></div>
+                <div class="metric-row"><span>Disco Usable</span><span>${fmtBytes(n.disk_usable_bytes)} / ${fmtBytes(n.disk_total_bytes)} (${diskUsedPct}% usado)</span></div>
                 <div class="bar-bg"><div class="${barClass(diskUsedPct)}" style="width:${diskUsedPct}%"></div></div>
               </div>
 
               <div class="footer-info">
-                <div>Próxima actualización<strong>${fmtDate(r.next_update_at)} (${r.timezone || 'UTC'})</strong></div>
-                <div>Pendientes / Última<strong>${r.pending_updates || 0} paq. · ${r.last_update_status || 'sin historial'}</strong></div>
+                <div>Próxima actualización<strong>${fmtDate(n.next_update_at)} (${n.timezone || 'UTC'})</strong></div>
+                <div>Pendientes / Última<strong>${n.pending_updates || 0} paq. · ${n.last_update_status || 'sin historial'}</strong></div>
               </div>
             </article>
           `;
