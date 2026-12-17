@@ -41,8 +41,10 @@
   <pre><code>sudo mkdir -p /etc/apt/keyrings
 curl -fsSL https://adminserver.codigosmonarquicos.workers.dev/apt/pubkey.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/sistem-archive-keyring.gpg
 echo "deb [signed-by=/etc/apt/keyrings/sistem-archive-keyring.gpg] https://adminserver.codigosmonarquicos.workers.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/sistem.list
-sudo apt-get update
-sudo apt-get install -y sistem-agent   # o sistem-panel</code></pre>
+sudo apt update
+sudo apt install -y sistem-agent
+# o para el 2º contenedor (panel de estado):
+sudo apt install -y sistem-panel</code></pre>
 
   <h2>3. Gestión de tokens en el Panel (2º contenedor)</h2>
   <p>El panel sirve la web en <code>https://tu-dominio</code> y recibe datos firmados en <code>https://api.tu-dominio</code> (puerto local por defecto <code>:8080</code> para Cloudflare Tunnel / proxy inverso).</p>
