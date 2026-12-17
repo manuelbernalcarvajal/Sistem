@@ -59,11 +59,10 @@ else
   echo "WARNING: No GPG secret key found; APT repository generated unsigned."
 fi
 
-# Copy Cloudflare Pages / static assets (only APT + install.sh + index.html + Cloudflare config)
+# Copy Cloudflare static assets (only APT + install.sh + index.html + _headers)
 cp pages/index.html "${DIST_DIR}/index.html"
 cp pages/install.sh "${DIST_DIR}/install.sh"
 cp pages/_headers "${DIST_DIR}/_headers"
-cp pages/_redirects "${DIST_DIR}/_redirects"
 chmod +x "${DIST_DIR}/install.sh"
 
 echo "APT repository and static site ready in ${DIST_DIR}/"

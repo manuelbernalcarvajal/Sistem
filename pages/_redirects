@@ -1,6 +1,0 @@
-# Restrict Cloudflare Pages to only serve the root instructions, install.sh, and /apt/*
-/apt/*  /apt/:splat  200
-/install.sh  /install.sh  200
-/index.html  /index.html  200
-/  /index.html  200
-/*  /index.html  404
