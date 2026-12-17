@@ -171,7 +171,7 @@ func cmdServe(args []string) {
 			isAPIHost = strings.HasPrefix(host, "api.")
 		}
 
-		if isAPIHost {
+		if isAPIHost || r.URL.Path == "/api-v1/report" {
 			handleAPI(w, r, store)
 			return
 		}
@@ -210,7 +210,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store) {
 		_, _ = w.Write([]byte("ok"))
 		return
 	}
-	if r.URL.Path != "/v1/report" {
+	if r.URL.Path != "/api-v1/report" && r.URL.Path != "/v1/report" {
 		http.NotFound(w, r)
 		return
 	}

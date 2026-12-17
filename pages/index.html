@@ -47,7 +47,7 @@ sudo apt install -y sistem-agent
 sudo apt install -y sistem-panel</code></pre>
 
   <h2>3. Gestión de tokens en el Panel (2º contenedor)</h2>
-  <p>El panel sirve la web en <code>https://tu-dominio</code> y recibe datos firmados en <code>https://api.tu-dominio</code> (puerto local por defecto <code>:8080</code> para Cloudflare Tunnel / proxy inverso).</p>
+  <p>El panel sirve la web en <code>https://tu-dominio</code> y recibe datos firmados en <code>https://tu-dominio/api-v1/report</code> (puerto local por defecto <code>:8080</code> para Cloudflare Tunnel / proxy inverso).</p>
   <pre><code># Crear un token para un nodo
 sudo sistem-panel token create --name incus-host-01 --domain status.tudominio.com
 

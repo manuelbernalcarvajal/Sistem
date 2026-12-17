@@ -104,7 +104,7 @@ func cmdLink(args []string) {
 
 	apiHost := strings.TrimSpace(*apiDomain)
 	if apiHost == "" {
-		apiHost = "api." + base
+		apiHost = base
 	} else {
 		apiHost = strings.TrimPrefix(apiHost, "https://")
 		apiHost = strings.TrimPrefix(apiHost, "http://")
@@ -130,7 +130,7 @@ func cmdLink(args []string) {
 	st := loadState()
 
 	report := buildReport(metrics, tzName, nextUpd, st)
-	fmt.Printf("Verifying HTTPS connection to https://%s/v1/report ...\n", cfg.APIDomain)
+	fmt.Printf("Verifying HTTPS connection to https://%s/api-v1/report ...\n", cfg.APIDomain)
 	if err := sendReport(ctx, cfg, report); err != nil {
 		fmt.Fprintf(os.Stderr, "Verification failed: %v\n", err)
 		os.Exit(1)
@@ -404,7 +404,7 @@ func sendReport(ctx context.Context, cfg AgentConfig, report protocol.TelemetryR
 		return err
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	path := "/v1/report"
+	path := "/api-v1/report"
 	sig := security.SignRequest(secret, http.MethodPost, path, ts, nonce, body)
 
 	endpoint := fmt.Sprintf("https://%s%s", cfg.APIDomain, path)
