@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -187,6 +188,9 @@ func cmdServe(args []string) {
 		log.Fatalf("Failed to read embedded index.html: %v", err)
 	}
 
+	var limiterMu sync.Mutex
+	loginLimiter := panel.NewLoginRateLimiter()
+
 	mux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := stripPort(strings.ToLower(r.Host))
 		isAPIHost := false
@@ -200,7 +204,7 @@ func cmdServe(args []string) {
 			handleAPI(w, r, store, historyStore, coord)
 			return
 		}
-		handleDashboard(w, r, store, historyStore, indexHTML)
+		handleDashboard(w, r, store, historyStore, indexHTML, &limiterMu, loginLimiter)
 	})
 
 	srv := &http.Server{
@@ -348,7 +352,11 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 	}
 }
 
-func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML []byte) {
+func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+
 	adminCfg, adminErr := panel.LoadAdminConfig(defaultAdminCfgPath)
 	adminEnabled := adminErr == nil && adminCfg.Enabled
 
@@ -443,6 +451,15 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		ip := clientIP(r)
+		now := time.Now().UTC()
+		limiterMu.Lock()
+		allowed := limiter.Allow(ip, now)
+		limiterMu.Unlock()
+		if !allowed {
+			http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+			return
+		}
 		var req struct {
 			Password string `json:"password"`
 		}
@@ -451,15 +468,24 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 			return
 		}
 		if !adminCfg.VerifyPassword(req.Password) {
+			limiterMu.Lock()
+			limiter.RecordFailure(ip, now)
+			limiterMu.Unlock()
 			http.Error(w, "invalid password", http.StatusUnauthorized)
 			return
 		}
-		tok := adminCfg.CreateSessionToken(time.Now().UTC())
+		limiterMu.Lock()
+		limiter.Reset(ip)
+		limiterMu.Unlock()
+
+		isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+		tok := adminCfg.CreateSessionToken(now)
 		http.SetCookie(w, &http.Cookie{
 			Name:     panel.AdminCookieName,
 			Value:    tok,
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   isHTTPS,
 			SameSite: http.SameSiteStrictMode,
 			MaxAge:   12 * 3600,
 		})
@@ -471,11 +497,13 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 			http.NotFound(w, r)
 			return
 		}
+		isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 		http.SetCookie(w, &http.Cookie{
 			Name:     panel.AdminCookieName,
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   isHTTPS,
 			SameSite: http.SameSiteStrictMode,
 			MaxAge:   -1,
 		})
@@ -532,6 +560,17 @@ func usageLevelLabel(pct, warnAt, highAt int) string {
 		return "Normal"
 	}
 	return "Bajo"
+}
+
+func clientIP(r *http.Request) string {
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		return cf
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		parts := strings.Split(xff, ",")
+		return strings.TrimSpace(parts[0])
+	}
+	return stripPort(r.RemoteAddr)
 }
 
 func stripPort(host string) string {

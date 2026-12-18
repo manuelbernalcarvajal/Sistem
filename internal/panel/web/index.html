@@ -247,6 +247,12 @@
       return d.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
     }
 
+    function escHTML(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
     function barClass(usedPct) {
       if (usedPct >= 80) return 'bar-fill bar-err';
       if (usedPct >= 50) return 'bar-fill bar-warn';
@@ -284,7 +290,7 @@
           rebootSec.classList.remove('hidden');
           document.getElementById('reboot-list').innerHTML = reboots.map(n => {
             const mode = n.auto_reboot_enabled ? 'reinicio automático el sábado' : 'auto-reinicio desactivado (manual)';
-            return `<li>• <strong>${n.name}</strong>: ${fmtDate(n.reboot_scheduled_at)} (${n.timezone || 'UTC'}) — ${mode}</li>`;
+            return `<li>• <strong>${escHTML(n.name)}</strong>: ${escHTML(fmtDate(n.reboot_scheduled_at))} (${escHTML(n.timezone || 'UTC')}) — ${mode}</li>`;
           }).join('');
         } else {
           rebootSec.classList.add('hidden');
@@ -305,28 +311,28 @@
           return `
             <article class="node-card">
               <div class="node-head">
-                <div class="node-name">${n.name}</div>
+                <div class="node-name">${escHTML(n.name)}</div>
                 <span class="badge ${n.online ? 'badge-ok' : 'badge-err'}">${n.online ? 'Online' : 'Offline'}</span>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Uso de RAM</span><span style="color:${levelColor[n.ram_level] || 'var(--ok)'};font-weight:600">${n.ram_level || 'Bajo'}</span></div>
+                <div class="metric-row"><span>Uso de RAM</span><span style="color:${levelColor[n.ram_level] || 'var(--ok)'};font-weight:600">${escHTML(n.ram_level || 'Bajo')}</span></div>
                 <div class="bar-bg"><div class="${barClass(ramPct)}" style="width:${ramPct}%"></div></div>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Uso de CPU</span><span style="color:${levelColor[n.cpu_level] || 'var(--ok)'};font-weight:600">${n.cpu_level || 'Bajo'}</span></div>
+                <div class="metric-row"><span>Uso de CPU</span><span style="color:${levelColor[n.cpu_level] || 'var(--ok)'};font-weight:600">${escHTML(n.cpu_level || 'Bajo')}</span></div>
                 <div class="bar-bg"><div class="${barClass(cpuPct)}" style="width:${cpuPct}%"></div></div>
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Uso de Disco</span><span style="color:${levelColor[n.disk_level] || 'var(--ok)'};font-weight:600">${n.disk_level || 'Bajo'}</span></div>
+                <div class="metric-row"><span>Uso de Disco</span><span style="color:${levelColor[n.disk_level] || 'var(--ok)'};font-weight:600">${escHTML(n.disk_level || 'Bajo')}</span></div>
                 <div class="bar-bg"><div class="${barClass(diskPct)}" style="width:${diskPct}%"></div></div>
               </div>
 
               <div class="footer-info">
-                <div>Próxima actualización<strong>${fmtDate(n.next_update_at)} (${n.timezone || 'UTC'})</strong></div>
-                <div>Pendientes / Última<strong>${n.pending_updates || 0} paq. · ${n.last_update_status || 'sin historial'}</strong></div>
+                <div>Próxima actualización<strong>${escHTML(fmtDate(n.next_update_at))} (${escHTML(n.timezone || 'UTC')})</strong></div>
+                <div>Pendientes / Última<strong>${n.pending_updates || 0} paq. · ${escHTML(n.last_update_status || 'sin historial')}</strong></div>
               </div>
             </article>
           `;
@@ -408,7 +414,7 @@
           return `
             <article class="node-card">
               <div class="node-head">
-                <div class="node-name">${item.name}</div>
+                <div class="node-name">${escHTML(item.name)}</div>
                 <span class="subtitle">${outagesCount} parones (30d)</span>
               </div>
               <div class="chart-box">${buildSparklineSVG(item.samples, item.outages)}</div>
@@ -429,6 +435,10 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: pw })
       });
+      if (res.status === 429) {
+        errEl.textContent = 'Demasiados intentos fallidos. Espera unos minutos.';
+        return;
+      }
       if (!res.ok) {
         errEl.textContent = 'Contraseña incorrecta.';
         return;
@@ -457,10 +467,10 @@
         const r = n.report || {};
         return `
           <tr>
-            <td><strong>${n.name}</strong></td>
-            <td>${r.hostname || '-'}</td>
-            <td>${r.os || '-'} (${r.arch || '-'})</td>
-            <td>v${r.agent_version || '-'}</td>
+            <td><strong>${escHTML(n.name)}</strong></td>
+            <td>${escHTML(r.hostname || '-')}</td>
+            <td>${escHTML(r.os || '-')} (${escHTML(r.arch || '-')})</td>
+            <td>v${escHTML(r.agent_version || '-')}</td>
             <td>${fmtBytes(r.ram_usable_bytes)} / ${fmtBytes(r.ram_total_bytes)}</td>
             <td>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)}</td>
             <td>${(r.cpu_usage_pct || 0).toFixed(1)}% · ${(r.load_avg_1 || 0).toFixed(2)}</td>

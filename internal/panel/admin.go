@@ -126,3 +126,47 @@ func IsAdminAuthenticated(r *http.Request, cfg AdminConfig, now time.Time) bool 
 	}
 	return cfg.VerifySessionToken(cookie.Value, now)
 }
+
+type failEntry struct {
+	count     int
+	blockedTo time.Time
+	lastSeen  time.Time
+}
+
+type LoginRateLimiter struct {
+	entries map[string]failEntry
+}
+
+func NewLoginRateLimiter() *LoginRateLimiter {
+	return &LoginRateLimiter{entries: make(map[string]failEntry)}
+}
+
+func (l *LoginRateLimiter) Allow(ip string, now time.Time) bool {
+	for k, e := range l.entries {
+		if now.Sub(e.lastSeen) > 15*time.Minute && now.After(e.blockedTo) {
+			delete(l.entries, k)
+		}
+	}
+	e, ok := l.entries[ip]
+	if !ok {
+		return true
+	}
+	return !now.Before(e.blockedTo)
+}
+
+func (l *LoginRateLimiter) RecordFailure(ip string, now time.Time) {
+	e := l.entries[ip]
+	if now.Sub(e.lastSeen) > 5*time.Minute {
+		e.count = 0
+	}
+	e.count++
+	e.lastSeen = now
+	if e.count >= 5 {
+		e.blockedTo = now.Add(5 * time.Minute)
+	}
+	l.entries[ip] = e
+}
+
+func (l *LoginRateLimiter) Reset(ip string) {
+	delete(l.entries, ip)
+}
