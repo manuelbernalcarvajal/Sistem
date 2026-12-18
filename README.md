@@ -8,7 +8,8 @@ Sistema 100% automático en **Go** para hosts **Incus** y sus contenedores/VMs D
    - Detecta automáticamente la región física por IP (con respaldo en zona del sistema) para calcular la hora nocturna real.
    - Coordina con el panel ventanas de actualización separadas 30 minutos (repartiendo equitativamente si hay muchos nodos).
    - Actualizaciones que requieren reinicio se reservan para la **madrugada del sábado** (con aviso desde el lunes); configurable por nodo con `sistem-agent auto-reboot <enable|disable|status>`.
-   - Se auto-actualiza cuando hay una nueva versión en el repositorio APT y reinicia su servicio `systemd`.
+   - Se auto-actualiza cuando hay una nueva versión en el repositorio APT y reinicia su servicio `systemd` (sellado con sandboxing y capacidades acotadas).
+   - Modo **Hipervisor Incus** opcional (`sistem-agent incus-host enable`): instala/arma Incus completo (Web UI `:8443`, KVM/UEFI/TPM, ZFS/Btrfs/LVM, `sysctl` de producción, firewall `nftables` aislado VM→Host), vigila `incus.service` y apaga/reactiva instancias limpiamente con `incus admin shutdown` antes de reiniciar.
    - Envía cada minuto métricas firmadas con **HMAC-SHA256** por HTTPS a `https://<tu-dominio>/api-v1/report` y detecta parones > 2 min.
 
 2. **`sistem-panel`** (para el 2º contenedor):

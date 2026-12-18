@@ -10,9 +10,20 @@ Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal
+
+# Strict systemd sandboxing
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/sistem-panel
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 [Install]
 WantedBy=multi-user.target

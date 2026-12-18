@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/manuelbernalcarvajal/Sistem/internal/incushost"
 	"github.com/manuelbernalcarvajal/Sistem/internal/protocol"
 	"github.com/manuelbernalcarvajal/Sistem/internal/security"
 	"github.com/manuelbernalcarvajal/Sistem/internal/telemetry"
@@ -37,6 +38,7 @@ type AgentConfig struct {
 	APIDomain         string `json:"api_domain"`
 	Token             string `json:"token"`
 	DisableAutoReboot bool   `json:"disable_auto_reboot,omitempty"`
+	IncusHost         bool   `json:"incus_host,omitempty"`
 }
 
 type AgentState struct {
@@ -46,6 +48,7 @@ type AgentState struct {
 	NeedsReboot      bool       `json:"needs_reboot,omitempty"`
 	LastCheckAt      *time.Time `json:"last_check_at,omitempty"`
 	LastReportSentAt *time.Time `json:"last_report_sent_at,omitempty"`
+	ResumeInstances  []string   `json:"resume_instances,omitempty"`
 }
 
 func main() {
@@ -63,6 +66,8 @@ func main() {
 		cmdUnlink()
 	case "auto-reboot":
 		cmdAutoReboot(os.Args[2:])
+	case "incus-host":
+		cmdIncusHost(os.Args[2:])
 	case "status":
 		cmdStatus()
 	case "update-now":
@@ -87,6 +92,7 @@ Usage:
                     [--api <api.domain>]
   sistem-agent unlink                                      Remove panel link configuration
   sistem-agent auto-reboot <enable|disable|status>         Toggle automatic Saturday reboots
+  sistem-agent incus-host <enable|disable|status>          Configure full Incus hypervisor mode
   sistem-agent status                                      Show timezone, schedule & link status
   sistem-agent update-now                                  Run unattended APT upgrade now
   sistem-agent version                                     Print version`)
@@ -117,6 +123,55 @@ func cmdAutoReboot(args []string) {
 		} else {
 			fmt.Println("Automatic Saturday reboots: enabled")
 		}
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func cmdIncusHost(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: sistem-agent incus-host <enable|disable|status>")
+		os.Exit(1)
+	}
+	cfg, _ := loadConfig()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	switch args[0] {
+	case "enable":
+		fmt.Println("Configuring full Incus hypervisor mode (Web UI, KVM/UEFI/TPM, storage tools, sysctl, isolated nftables)...")
+		if err := incushost.Enable(ctx); err != nil {
+			log.Fatalf("Failed to enable incus-host mode: %v", err)
+		}
+		cfg.IncusHost = true
+		if err := saveJSONFile(defaultConfigPath, cfg, 0600); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultConfigPath, err)
+		}
+		fmt.Println("Incus host mode enabled successfully.")
+		fmt.Print(incushost.StatusSummary(ctx))
+		if _, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command("systemctl", "restart", "sistem-agent").Run()
+		}
+
+	case "disable":
+		if err := incushost.Disable(ctx); err != nil {
+			log.Printf("Warning removing firewall rules: %v", err)
+		}
+		cfg.IncusHost = false
+		if err := saveJSONFile(defaultConfigPath, cfg, 0600); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultConfigPath, err)
+		}
+		fmt.Println("Incus host mode disabled (isolated firewall table removed).")
+
+	case "status":
+		if cfg.IncusHost {
+			fmt.Println("Incus Host Mode: enabled")
+		} else {
+			fmt.Println("Incus Host Mode: disabled")
+		}
+		fmt.Print(incushost.StatusSummary(ctx))
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n", args[0])
 		os.Exit(1)
@@ -159,6 +214,7 @@ func cmdLink(args []string) {
 		APIDomain:         apiHost,
 		Token:             strings.TrimSpace(*token),
 		DisableAutoReboot: existingCfg.DisableAutoReboot,
+		IncusHost:         existingCfg.IncusHost,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -247,11 +303,24 @@ func cmdUpdateNow() {
 
 	if pending > 0 {
 		log.Println("Running unattended upgrade...")
-		if _, err := updater.RunUnattendedUpgrade(ctx, true, !cfg.DisableAutoReboot); err != nil {
+		var preReboot func()
+		if cfg.IncusHost {
+			preReboot = func() {
+				log.Println("Incus host mode: gracefully stopping running instances before reboot...")
+				st.ResumeInstances = incushost.RunningInstances(ctx)
+				_ = saveJSONFile(defaultStatePath, st, 0644)
+				incushost.GracefulShutdownAll(ctx)
+			}
+		}
+		if _, err := updater.RunUnattendedUpgrade(ctx, true, !cfg.DisableAutoReboot, preReboot); err != nil {
 			st.LastUpdateAt = &now
 			st.LastUpdateStatus = "error: " + err.Error()
 			_ = saveJSONFile(defaultStatePath, st, 0644)
 			log.Fatalf("Upgrade failed: %v", err)
+		}
+		if cfg.IncusHost {
+			_ = incushost.EnsureRunning(ctx)
+			_ = incushost.WaitReady(ctx)
 		}
 		st.LastUpdateAt = &now
 		st.LastUpdateStatus = fmt.Sprintf("ok (%d packages)", pending)
@@ -271,6 +340,28 @@ func runDaemon() {
 
 	var mu sync.Mutex
 	st := loadState()
+
+	// If Incus host mode is enabled, ensure Incus is running and resume instances after a reboot
+	if cfg, err := loadConfig(); err == nil && cfg.IncusHost {
+		go func() {
+			ictx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := incushost.EnsureRunning(ictx); err != nil {
+				log.Printf("Incus watchdog warning: %v", err)
+			}
+			mu.Lock()
+			toResume := append([]string(nil), st.ResumeInstances...)
+			mu.Unlock()
+			if len(toResume) > 0 {
+				log.Printf("Resuming %d Incus instances after host reboot...", len(toResume))
+				incushost.EnsureInstancesStarted(ictx, toResume)
+				mu.Lock()
+				st.ResumeInstances = nil
+				_ = saveJSONFile(defaultStatePath, st, 0644)
+				mu.Unlock()
+			}
+		}()
+	}
 
 	loc, tzName := updater.DetectTimezone(ctx)
 	log.Printf("Detected physical timezone: %s", tzName)
@@ -371,6 +462,9 @@ func runDaemon() {
 			mu.Unlock()
 
 		case <-checkTicker.C:
+			if cfg, err := loadConfig(); err == nil && cfg.IncusHost {
+				_ = incushost.EnsureRunning(ctx)
+			}
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			count, needsReb, err := updater.CheckPendingDetails(cctx)
 			cancel()
@@ -412,7 +506,22 @@ func runDaemon() {
 					_ = saveJSONFile(defaultStatePath, st, 0644)
 					mu.Unlock()
 				} else if pending > 0 || (isSat && updater.RebootRequiredNow()) {
-					rebooted, upgErr := updater.RunUnattendedUpgrade(uctx, isSat, !cfg.DisableAutoReboot)
+					var preReboot func()
+					if cfg.IncusHost {
+						preReboot = func() {
+							log.Println("Incus host mode: gracefully stopping running instances before Saturday reboot...")
+							mu.Lock()
+							st.ResumeInstances = incushost.RunningInstances(uctx)
+							_ = saveJSONFile(defaultStatePath, st, 0644)
+							mu.Unlock()
+							incushost.GracefulShutdownAll(uctx)
+						}
+					}
+					rebooted, upgErr := updater.RunUnattendedUpgrade(uctx, isSat, !cfg.DisableAutoReboot, preReboot)
+					if cfg.IncusHost && !rebooted {
+						_ = incushost.EnsureRunning(uctx)
+						_ = incushost.WaitReady(uctx)
+					}
 					remCount, remReb, _ := updater.CheckPendingDetails(uctx)
 					if upgErr != nil {
 						log.Printf("Nightly upgrade failed: %v", upgErr)

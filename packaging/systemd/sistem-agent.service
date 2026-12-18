@@ -11,5 +11,15 @@ RestartSec=10
 StandardOutput=journal
 StandardError=journal
 
+# Systemd sandboxing (scoped root for apt/dpkg/nft/sysctl/incus/reboot)
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
+
 [Install]
 WantedBy=multi-user.target

@@ -238,7 +238,7 @@ func CheckPendingUpdates(ctx context.Context) (int, error) {
 // RunUnattendedUpgrade performs a self-healing, non-interactive APT upgrade.
 // When isSaturday is false and reboot-triggering packages are pending, it uses
 // safe `upgrade` and reserves full dist-upgrade + reboot for Saturday early morning.
-func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool) (rebooted bool, err error) {
+func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool, preReboot func()) (rebooted bool, err error) {
 	env := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 
 	repairPackageState(ctx, env)
@@ -274,6 +274,9 @@ func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool)
 	}
 
 	if isSaturday && autoReboot && RebootRequiredNow() {
+		if preReboot != nil {
+			preReboot()
+		}
 		cmd := exec.CommandContext(ctx, "systemctl", "reboot")
 		if err := cmd.Start(); err == nil {
 			return true, nil
