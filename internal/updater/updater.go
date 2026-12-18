@@ -274,6 +274,12 @@ func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool,
 	}
 
 	if isSaturday && autoReboot && RebootRequiredNow() {
+		lockFile, lockErr := os.OpenFile("/run/sistem-agent-reboot.lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if lockErr != nil {
+			// Another reboot sequence is already in progress
+			return false, nil
+		}
+		_ = lockFile.Close()
 		if preReboot != nil {
 			preReboot()
 		}
@@ -281,6 +287,7 @@ func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool,
 		if err := cmd.Start(); err == nil {
 			return true, nil
 		}
+		_ = os.Remove("/run/sistem-agent-reboot.lock")
 	}
 	return false, nil
 }

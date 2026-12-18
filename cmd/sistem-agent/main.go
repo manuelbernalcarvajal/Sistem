@@ -354,9 +354,9 @@ func runDaemon() {
 			mu.Unlock()
 			if len(toResume) > 0 {
 				log.Printf("Resuming %d Incus instances after host reboot...", len(toResume))
-				incushost.EnsureInstancesStarted(ictx, toResume)
+				remaining := incushost.EnsureInstancesStarted(ictx, toResume)
 				mu.Lock()
-				st.ResumeInstances = nil
+				st.ResumeInstances = remaining
 				_ = saveJSONFile(defaultStatePath, st, 0644)
 				mu.Unlock()
 			}

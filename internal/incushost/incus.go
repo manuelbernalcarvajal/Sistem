@@ -153,9 +153,17 @@ func detectCodename() string {
 func ensureIncusInitialized(ctx context.Context) error {
 	_ = EnsureRunning(ctx)
 	_ = WaitReady(ctx)
-	out, err := runCmd(ctx, nil, "incus", "storage", "list", "--format=csv")
-	if err == nil && strings.TrimSpace(out) != "" {
-		return nil // Already initialized; never overwrite existing pools/networks
+	stOut, stErr := runCmd(ctx, nil, "incus", "storage", "list", "--format=csv")
+	if stErr == nil && strings.TrimSpace(stOut) != "" {
+		return nil // Storage already configured
+	}
+	netOut, netErr := runCmd(ctx, nil, "incus", "network", "list", "--format=csv")
+	if netErr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(netOut), "\n") {
+			if strings.Contains(line, ",YES,") {
+				return nil // Managed network already configured
+			}
+		}
 	}
 	if initOut, err := runCmd(ctx, nil, "incus", "admin", "init", "--minimal"); err != nil {
 		return fmt.Errorf("incus admin init --minimal failed: %w (%s)", err, initOut)
@@ -197,6 +205,9 @@ func ApplyFirewall(ctx context.Context) error {
 	rules := NftablesRules()
 	if err := os.WriteFile(NftablesPath, []byte(rules), 0644); err != nil {
 		return err
+	}
+	if out, err := runCmd(ctx, nil, "nft", "-c", "-f", NftablesPath); err != nil {
+		return fmt.Errorf("nftables dry-run validation failed: %w (%s)", err, out)
 	}
 	// Ensure /etc/nftables.conf includes /etc/nftables.d/*.nft for reboot persistence
 	if data, err := os.ReadFile("/etc/nftables.conf"); err == nil {
@@ -259,9 +270,9 @@ func GracefulShutdownAll(ctx context.Context) {
 	}
 }
 
-func EnsureInstancesStarted(ctx context.Context, names []string) {
+func EnsureInstancesStarted(ctx context.Context, names []string) []string {
 	if len(names) == 0 {
-		return
+		return nil
 	}
 	_ = EnsureRunning(ctx)
 	_ = WaitReady(ctx)
@@ -274,6 +285,17 @@ func EnsureInstancesStarted(ctx context.Context, names []string) {
 			_, _ = runCmd(ctx, nil, "incus", "start", name)
 		}
 	}
+	nowRunning := make(map[string]bool)
+	for _, r := range RunningInstances(ctx) {
+		nowRunning[r] = true
+	}
+	var remaining []string
+	for _, name := range names {
+		if !nowRunning[name] {
+			remaining = append(remaining, name)
+		}
+	}
+	return remaining
 }
 
 func StatusSummary(ctx context.Context) string {

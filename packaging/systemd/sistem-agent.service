@@ -11,15 +11,14 @@ RestartSec=10
 StandardOutput=journal
 StandardError=journal
 
-# Systemd sandboxing (scoped root for apt/dpkg/nft/sysctl/incus/reboot)
+# Systemd sandboxing (keep UMask=0022 and SUID/FSETID/CHROOT caps so apt/dpkg never break)
 ProtectHome=true
 PrivateTmp=true
-UMask=0077
+UMask=0022
 ProtectKernelLogs=true
 LockPersonality=true
-RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SYS_CHROOT CAP_MKNOD CAP_AUDIT_WRITE CAP_NET_ADMIN CAP_SYS_BOOT CAP_KILL
 
 [Install]
 WantedBy=multi-user.target
