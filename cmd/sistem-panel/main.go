@@ -187,6 +187,10 @@ func cmdServe(args []string) {
 	if err != nil {
 		log.Fatalf("Failed to read embedded index.html: %v", err)
 	}
+	appJS, err := panel.WebAssets.ReadFile("web/app.js")
+	if err != nil {
+		log.Fatalf("Failed to read embedded app.js: %v", err)
+	}
 
 	var limiterMu sync.Mutex
 	loginLimiter := panel.NewLoginRateLimiter()
@@ -204,7 +208,7 @@ func cmdServe(args []string) {
 			handleAPI(w, r, store, historyStore, coord)
 			return
 		}
-		handleDashboard(w, r, store, historyStore, indexHTML, &limiterMu, loginLimiter)
+		handleDashboard(w, r, store, historyStore, indexHTML, appJS, &limiterMu, loginLimiter)
 	})
 
 	srv := &http.Server{
@@ -352,10 +356,11 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 	}
 }
 
-func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
+func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML, appJS []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 
 	adminCfg, adminErr := panel.LoadAdminConfig(defaultAdminCfgPath)
 	adminEnabled := adminErr == nil && adminCfg.Enabled
@@ -369,6 +374,15 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(indexHTML)
+
+	case "/app.js":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(appJS)
 
 	case "/api/status":
 		if r.Method != http.MethodGet {
@@ -565,14 +579,18 @@ func usageLevelLabel(pct, warnAt, highAt int) string {
 }
 
 func clientIP(r *http.Request) string {
-	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
-		return cf
+	remote := stripPort(r.RemoteAddr)
+	ip := net.ParseIP(remote)
+	if ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
+		if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+			return cf
+		}
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			return strings.TrimSpace(parts[0])
+		}
 	}
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
-	return stripPort(r.RemoteAddr)
+	return remote
 }
 
 func stripPort(host string) string {

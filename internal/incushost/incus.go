@@ -1,8 +1,11 @@
 package incushost
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -103,9 +106,8 @@ func installZabblyRepoAndIncus(ctx context.Context, env []string) error {
 	}
 
 	_ = os.MkdirAll("/etc/apt/keyrings", 0755)
-	if out, err := runCmd(ctx, env, "sh", "-c",
-		"curl -fsSL https://pkgs.zabbly.com/key.asc | gpg --dearmor --yes -o /etc/apt/keyrings/zabbly.gpg"); err != nil {
-		return fmt.Errorf("importing Zabbly GPG key failed: %w (%s)", err, out)
+	if err := importZabblyGPGKey(ctx); err != nil {
+		return err
 	}
 
 	codename := detectCodename()
@@ -122,6 +124,32 @@ func installZabblyRepoAndIncus(ctx context.Context, env []string) error {
 		"zfsutils-linux", "btrfs-progs", "thin-provisioning-tools", "lvm2",
 		"nftables", "uidmap", "rsync", "squashfs-tools"); err != nil {
 		return fmt.Errorf("installing incus stack failed: %w (%s)", err, out)
+	}
+	return nil
+}
+
+func importZabblyGPGKey(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://pkgs.zabbly.com/key.asc", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("downloading Zabbly GPG key failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("downloading Zabbly GPG key failed: HTTP %d", resp.StatusCode)
+	}
+	keyData, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "gpg", "--dearmor", "--yes", "-o", "/etc/apt/keyrings/zabbly.gpg")
+	cmd.Stdin = bytes.NewReader(keyData)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("importing Zabbly GPG key failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
