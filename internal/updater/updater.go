@@ -168,18 +168,51 @@ func isRebootPackage(line string) bool {
 	return false
 }
 
+func runCmdWithEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	return cmd.CombinedOutput()
+}
+
+func aptUpdateWithRetry(ctx context.Context, env []string) error {
+	var lastOut []byte
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		lastOut, lastErr = runCmdWithEnv(ctx, env, "apt-get", "-o", "DPkg::Lock::Timeout=120", "update", "-qq")
+		if lastErr == nil {
+			return nil
+		}
+		if attempt < 3 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(15 * time.Second):
+			}
+		}
+	}
+	return fmt.Errorf("apt-get update failed: %w (%s)", lastErr, strings.TrimSpace(string(lastOut)))
+}
+
+func repairPackageState(ctx context.Context, env []string) {
+	// Idempotent self-healing if a previous dpkg/apt run was interrupted
+	_, _ = runCmdWithEnv(ctx, env, "dpkg", "--configure", "-a", "--force-confdef", "--force-confold")
+	_, _ = runCmdWithEnv(ctx, env,
+		"apt-get", "-y", "-f", "install",
+		"-o", "DPkg::Lock::Timeout=120",
+		"-o", "Dpkg::Options::=--force-confdef",
+		"-o", "Dpkg::Options::=--force-confold",
+	)
+}
+
 // CheckPendingDetails runs apt-get update and simulates dist-upgrade to count
 // total pending packages and whether any require a reboot.
 func CheckPendingDetails(ctx context.Context) (pending int, needsReboot bool, err error) {
-	updCmd := exec.CommandContext(ctx, "apt-get", "update", "-qq")
-	updCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
-	if out, err := updCmd.CombinedOutput(); err != nil {
-		return 0, false, fmt.Errorf("apt-get update failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	env := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	if err := aptUpdateWithRetry(ctx, env); err != nil {
+		return 0, false, err
 	}
 
-	simCmd := exec.CommandContext(ctx, "apt-get", "-s", "-o", "Debug::NoLocking=true", "dist-upgrade")
-	simCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
-	out, err := simCmd.CombinedOutput()
+	out, err := runCmdWithEnv(ctx, env, "apt-get", "-s", "-o", "Debug::NoLocking=true", "dist-upgrade")
 	if err != nil {
 		return 0, false, fmt.Errorf("apt-get simulate failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -202,37 +235,40 @@ func CheckPendingUpdates(ctx context.Context) (int, error) {
 	return count, err
 }
 
-// RunUnattendedUpgrade performs a non-interactive APT upgrade.
+// RunUnattendedUpgrade performs a self-healing, non-interactive APT upgrade.
 // When isSaturday is false and reboot-triggering packages are pending, it uses
-// safe `upgrade` (without kernel/new-dependency dist-upgrade) or skips rebooting,
-// reserving full dist-upgrade + reboot for Saturday early morning.
+// safe `upgrade` and reserves full dist-upgrade + reboot for Saturday early morning.
 func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool) (rebooted bool, err error) {
 	env := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+
+	repairPackageState(ctx, env)
+
+	if err := aptUpdateWithRetry(ctx, env); err != nil {
+		return false, err
+	}
 
 	upgradeCmd := "dist-upgrade"
 	if !isSaturday {
 		_, needsReboot, chkErr := CheckPendingDetails(ctx)
 		if chkErr == nil && needsReboot {
-			// On non-Saturdays, only apply non-rebooting safe upgrades
 			upgradeCmd = "upgrade"
 		}
 	}
 
 	steps := [][]string{
-		{"apt-get", "update", "-qq"},
 		{
 			"apt-get", "-y",
+			"-o", "DPkg::Lock::Timeout=120",
 			"-o", "Dpkg::Options::=--force-confdef",
 			"-o", "Dpkg::Options::=--force-confold",
 			upgradeCmd,
 		},
-		{"apt-get", "-y", "autoremove"},
+		{"apt-get", "-y", "-o", "DPkg::Lock::Timeout=120", "autoremove"},
+		{"apt-get", "-y", "-o", "DPkg::Lock::Timeout=120", "autoclean"},
 	}
 
 	for _, args := range steps {
-		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
-		cmd.Env = env
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := runCmdWithEnv(ctx, env, args[0], args[1:]...); err != nil {
 			return false, fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}

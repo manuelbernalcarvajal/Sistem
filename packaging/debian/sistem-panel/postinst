@@ -6,5 +6,13 @@ chmod 0750 /etc/sistem /var/lib/sistem-panel
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl enable sistem-panel.service || true
-  systemctl restart sistem-panel.service || true
+  if [ -n "$2" ] && systemctl is-active --quiet sistem-panel.service; then
+    if command -v systemd-run >/dev/null 2>&1; then
+      systemd-run --no-block --quiet sh -c "sleep 5 && systemctl restart sistem-panel.service" || true
+    else
+      systemctl restart --no-block sistem-panel.service || true
+    fi
+  else
+    systemctl restart sistem-panel.service || true
+  fi
 fi
