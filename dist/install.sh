@@ -50,6 +50,11 @@ if [ "$PKG" = "sistem-agent" ]; then
   echo "  sudo sistem-agent link --domain <tu-dominio-panel> --token <token>"
   echo "  sudo sistem-agent auto-reboot disable   # Desactivar reinicios automáticos (sábados)"
   echo "  sudo sistem-agent auto-reboot enable    # Reactivar reinicios automáticos"
+  echo ""
+  echo "Modo Hipervisor Incus (opcional, solo en el host físico Incus):"
+  echo "  sudo sistem-agent incus-host enable     # Instala/arma Incus + Web UI + KVM + firewall aislado"
+  echo "  sudo sistem-agent incus-host status"
+  echo "  sudo sistem-agent incus-host disable"
 else
   echo "Comandos útiles:"
   echo "  sudo sistem-panel token create --name <nombre-nodo> --domain <tu-dominio-panel>"
