@@ -1,6 +1,9 @@
 let currentTab = 'status';
 let historyOffsetDays = 0; // 0 = last 72h, max 27 (covers 30d window)
 let cachedAdminLogs = [];
+let cachedAdminVulns = [];
+let vulnPage = 0;
+let vulnShowAll = false;
 const levelColor = { 'Bajo': 'var(--ok)', 'Normal': 'var(--warn)', 'Alto': 'var(--err)' };
 
 function switchTab(tab) {
@@ -361,18 +364,50 @@ function renderAdminLogs() {
   }).join('');
 }
 
-async function loadAdminVulns() {
-  const res = await fetch('/api/admin/vulns', { cache: 'no-store' });
-  if (!res.ok) return;
-  const vulns = (await res.json()) || [];
-  document.getElementById('admin-vulns-count').textContent = `${vulns.length} hallazgos`;
+function renderAdminVulns() {
+  const nodeFilter = document.getElementById('vuln-filter-node').value;
+  const sevFilter = document.getElementById('vuln-filter-sev').value;
   const tbody = document.getElementById('admin-vulns-tbody');
-  if (vulns.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="subtitle">Sin vulnerabilidades activas detectadas.</td></tr>`;
+  const countEl = document.getElementById('admin-vulns-count');
+  const pageInfo = document.getElementById('vuln-page-info');
+  const prevBtn = document.getElementById('btn-vuln-prev');
+  const nextBtn = document.getElementById('btn-vuln-next');
+  const allBtn = document.getElementById('btn-vuln-all');
+
+  const filtered = cachedAdminVulns.filter(v => {
+    if (nodeFilter && v.node !== nodeFilter) return false;
+    if (sevFilter === 'KEV' && !v.in_cisa_kev) return false;
+    if (sevFilter && sevFilter !== 'KEV' && v.severity !== sevFilter) return false;
+    return true;
+  });
+
+  const pageSize = 50;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (vulnPage >= totalPages) vulnPage = totalPages - 1;
+  if (vulnPage < 0) vulnPage = 0;
+
+  const slice = vulnShowAll ? filtered : filtered.slice(vulnPage * pageSize, (vulnPage + 1) * pageSize);
+
+  countEl.textContent = `${filtered.length} hallazgos` + (filtered.length !== cachedAdminVulns.length ? ` (de ${cachedAdminVulns.length} totales)` : '');
+  allBtn.textContent = vulnShowAll ? 'Paginar (50)' : 'Ver todas';
+  if (vulnShowAll) {
+    pageInfo.textContent = `Mostrando todas (${filtered.length})`;
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+  } else {
+    pageInfo.textContent = `Página ${vulnPage + 1} de ${totalPages}`;
+    prevBtn.disabled = vulnPage <= 0;
+    nextBtn.disabled = vulnPage >= totalPages - 1;
+  }
+
+  if (slice.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="subtitle">Sin vulnerabilidades activas con ese filtro.</td></tr>`;
     return;
   }
-  tbody.innerHTML = vulns.slice(0, 100).map(v => {
+
+  tbody.innerHTML = slice.map(v => {
     const sevCls = v.severity === 'CRITICAL' || v.severity === 'HIGH' ? 'badge-err' : (v.severity === 'MEDIUM' ? 'badge-upd' : 'badge-info');
+    const actionTxt = v.urgent ? 'Parcheo urgente' : (v.fix_available === false ? 'Sin parche en distro' : 'Turno nocturno');
     return `
       <tr>
         <td><strong>${escHTML(v.node)}</strong></td>
@@ -381,10 +416,49 @@ async function loadAdminVulns() {
         <td>${escHTML(v.vuln_id)}</td>
         <td><span class="badge ${sevCls}">${escHTML(v.severity)}</span></td>
         <td>${v.in_cisa_kev ? '<span class="badge badge-err">SÍ (KEV)</span>' : 'No'}</td>
-        <td>${v.urgent ? 'Parcheo urgente' : 'Turno nocturno'}</td>
+        <td>${actionTxt}</td>
       </tr>
     `;
   }).join('');
+}
+
+async function loadAdminVulns() {
+  const res = await fetch('/api/admin/vulns', { cache: 'no-store' });
+  if (!res.ok) return;
+  cachedAdminVulns = (await res.json()) || [];
+
+  const counts = {};
+  cachedAdminVulns.forEach(v => { counts[v.node] = (counts[v.node] || 0) + 1; });
+  const uniqueNodes = Object.keys(counts).sort();
+
+  const nodeSelect = document.getElementById('vuln-filter-node');
+  const prev = nodeSelect.value;
+  nodeSelect.innerHTML = `<option value="">Todos los nodos</option>` +
+    uniqueNodes.map(n => `<option value="${escHTML(n)}">${escHTML(n)} (${counts[n]})</option>`).join('');
+  if (uniqueNodes.includes(prev)) nodeSelect.value = prev;
+
+  const summaryEl = document.getElementById('admin-vulns-summary');
+  if (uniqueNodes.length === 0) {
+    summaryEl.innerHTML = '';
+  } else {
+    summaryEl.innerHTML = uniqueNodes.map(n => {
+      const active = nodeSelect.value === n ? 'active' : '';
+      return `<button type="button" class="tab-btn ${active}" data-vuln-node="${escHTML(n)}">${escHTML(n)}: ${counts[n]}</button>`;
+    }).join('');
+    summaryEl.querySelectorAll('button[data-vuln-node]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-vuln-node');
+        nodeSelect.value = nodeSelect.value === target ? '' : target;
+        vulnPage = 0;
+        renderAdminVulns();
+        summaryEl.querySelectorAll('button[data-vuln-node]').forEach(b => {
+          b.classList.toggle('active', b.getAttribute('data-vuln-node') === nodeSelect.value);
+        });
+      });
+    });
+  }
+
+  renderAdminVulns();
 }
 
 async function loadAdminLogs() {
@@ -433,6 +507,30 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('log-filter-node').addEventListener('change', renderAdminLogs);
   document.getElementById('log-filter-level').addEventListener('change', renderAdminLogs);
+
+  document.getElementById('vuln-filter-node').addEventListener('change', () => {
+    vulnPage = 0;
+    renderAdminVulns();
+  });
+  document.getElementById('vuln-filter-sev').addEventListener('change', () => {
+    vulnPage = 0;
+    renderAdminVulns();
+  });
+  document.getElementById('btn-vuln-prev').addEventListener('click', () => {
+    if (vulnPage > 0) {
+      vulnPage--;
+      renderAdminVulns();
+    }
+  });
+  document.getElementById('btn-vuln-next').addEventListener('click', () => {
+    vulnPage++;
+    renderAdminVulns();
+  });
+  document.getElementById('btn-vuln-all').addEventListener('click', () => {
+    vulnShowAll = !vulnShowAll;
+    vulnPage = 0;
+    renderAdminVulns();
+  });
 
   function updateClock() {
     document.getElementById('live-clock').textContent = new Date().toLocaleTimeString('es-ES');

@@ -30,20 +30,29 @@ const (
 var validPkgNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
 var cveExtractRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
 
+type osvAffected struct {
+	PackageName string
+	Ecosystem   string
+	Urgency     string
+	HasFix      bool
+}
+
 type osvVulnDetail struct {
 	Severity string
 	Aliases  []string
+	Affected []osvAffected
 }
 
 type VulnFinding struct {
-	Node       string    `json:"node"`
-	Package    string    `json:"package"`
-	Version    string    `json:"version"`
-	VulnID     string    `json:"vuln_id"`
-	Severity   string    `json:"severity"`
-	InCISAKEV  bool      `json:"in_cisa_kev"`
-	Urgent     bool      `json:"urgent"`
-	DetectedAt time.Time `json:"detected_at"`
+	Node         string    `json:"node"`
+	Package      string    `json:"package"`
+	Version      string    `json:"version"`
+	VulnID       string    `json:"vuln_id"`
+	Severity     string    `json:"severity"`
+	InCISAKEV    bool      `json:"in_cisa_kev"`
+	FixAvailable bool      `json:"fix_available"`
+	Urgent       bool      `json:"urgent"`
+	DetectedAt   time.Time `json:"detected_at"`
 }
 
 type nodeInventory struct {
@@ -199,6 +208,9 @@ func (v *VulnScanner) ListFindings() []VulnFinding {
 		ri, rj := severityRank(out[i].Severity), severityRank(out[j].Severity)
 		if ri != rj {
 			return ri > rj
+		}
+		if out[i].FixAvailable != out[j].FixAvailable {
+			return out[i].FixAvailable
 		}
 		if out[i].Node != out[j].Node {
 			return out[i].Node < out[j].Node
@@ -414,13 +426,33 @@ func (v *VulnScanner) queryOSVForNode(ctx context.Context, nodeName, eco string,
 			for _, vuln := range r.Vulns {
 				sev := strings.ToUpper(strings.TrimSpace(vuln.DatabaseSpecific.Severity))
 				aliases := vuln.Aliases
-				if sev == "" && v.osvVulnURL != "" && detailLookups < 200 {
+				fixAvailable := true
+				hasAffectedInfo := false
+				if sev == "" && v.osvVulnURL != "" && detailLookups < 250 {
 					if d, fetched, ok := v.fetchVulnDetail(ctx, vuln.ID); ok {
 						if d.Severity != "" {
 							sev = d.Severity
 						}
 						if len(aliases) == 0 {
 							aliases = d.Aliases
+						}
+						if len(d.Affected) > 0 {
+							hasAffectedInfo = true
+							fixAvailable = false
+							for _, af := range d.Affected {
+								if af.PackageName != "" && af.PackageName != pkg.Name {
+									continue
+								}
+								if af.Ecosystem != "" && af.Ecosystem != eco && !strings.HasPrefix(af.Ecosystem, eco) {
+									continue
+								}
+								if af.HasFix {
+									fixAvailable = true
+								}
+								if sev == "" && af.Urgency != "" {
+									sev = mapOSVUrgency(af.Urgency)
+								}
+							}
 						}
 						if fetched {
 							detailLookups++
@@ -429,6 +461,8 @@ func (v *VulnScanner) queryOSVForNode(ctx context.Context, nodeName, eco string,
 				}
 				if sev == "" {
 					sev = "MEDIUM"
+				} else {
+					sev = mapOSVUrgency(sev)
 				}
 
 				upperID := strings.ToUpper(vuln.ID)
@@ -447,21 +481,49 @@ func (v *VulnScanner) queryOSVForNode(ctx context.Context, nodeName, eco string,
 					}
 				}
 
-				urgent := inKEV || sev == "CRITICAL" || sev == "HIGH"
+				if sev == "NEGLIGIBLE" && !inKEV {
+					continue
+				}
+				if !hasAffectedInfo {
+					fixAvailable = true
+				}
+				urgent := inKEV || ((sev == "CRITICAL" || sev == "HIGH") && fixAvailable)
 				findings = append(findings, VulnFinding{
-					Node:       nodeName,
-					Package:    pkg.Name,
-					Version:    pkg.Version,
-					VulnID:     vuln.ID,
-					Severity:   sev,
-					InCISAKEV:  inKEV,
-					Urgent:     urgent,
-					DetectedAt: now,
+					Node:         nodeName,
+					Package:      pkg.Name,
+					Version:      pkg.Version,
+					VulnID:       vuln.ID,
+					Severity:     sev,
+					InCISAKEV:    inKEV,
+					FixAvailable: fixAvailable,
+					Urgent:       urgent,
+					DetectedAt:   now,
 				})
 			}
 		}
 	}
 	return findings, nil
+}
+
+func mapOSVUrgency(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "unimportant", "negligible":
+		return "NEGLIGIBLE"
+	case "not yet assigned", "low":
+		return "LOW"
+	case "medium", "moderate":
+		return "MEDIUM"
+	case "high":
+		return "HIGH"
+	case "critical":
+		return "CRITICAL"
+	default:
+		u := strings.ToUpper(strings.TrimSpace(raw))
+		if u == "" {
+			return "MEDIUM"
+		}
+		return u
+	}
 }
 
 func (v *VulnScanner) fetchVulnDetail(ctx context.Context, id string) (detail osvVulnDetail, fetched bool, ok bool) {
@@ -491,6 +553,21 @@ func (v *VulnScanner) fetchVulnDetail(ctx context.Context, id string) (detail os
 			Severity       string `json:"severity"`
 			UbuntuPriority string `json:"ubuntu_priority"`
 		} `json:"database_specific"`
+		Affected []struct {
+			Package struct {
+				Name      string `json:"name"`
+				Ecosystem string `json:"ecosystem"`
+			} `json:"package"`
+			Ranges []struct {
+				Events []struct {
+					Fixed string `json:"fixed"`
+				} `json:"events"`
+			} `json:"ranges"`
+			EcosystemSpecific struct {
+				Urgency        string `json:"urgency"`
+				UbuntuPriority string `json:"ubuntu_priority"`
+			} `json:"ecosystem_specific"`
+		} `json:"affected"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&raw); err != nil {
 		return osvVulnDetail{}, true, false
@@ -500,9 +577,35 @@ func (v *VulnScanner) fetchVulnDetail(ctx context.Context, id string) (detail os
 	if sev == "" {
 		sev = strings.ToUpper(strings.TrimSpace(raw.DatabaseSpecific.UbuntuPriority))
 	}
+	affected := make([]osvAffected, 0, len(raw.Affected))
+	for _, a := range raw.Affected {
+		hasFix := false
+		for _, r := range a.Ranges {
+			for _, ev := range r.Events {
+				if ev.Fixed != "" {
+					hasFix = true
+					break
+				}
+			}
+			if hasFix {
+				break
+			}
+		}
+		urg := strings.TrimSpace(a.EcosystemSpecific.Urgency)
+		if urg == "" {
+			urg = strings.TrimSpace(a.EcosystemSpecific.UbuntuPriority)
+		}
+		affected = append(affected, osvAffected{
+			PackageName: a.Package.Name,
+			Ecosystem:   a.Package.Ecosystem,
+			Urgency:     urg,
+			HasFix:      hasFix,
+		})
+	}
 	d := osvVulnDetail{
 		Severity: sev,
 		Aliases:  raw.Aliases,
+		Affected: affected,
 	}
 	v.mu.Lock()
 	if len(v.vulnDetails) < 5000 {

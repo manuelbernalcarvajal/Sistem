@@ -256,8 +256,20 @@
           <div class="logs-box">
             <div class="toolbar">
               <h3>Vulnerabilidades detectadas (OSV / CISA KEV)</h3>
-              <span class="subtitle" id="admin-vulns-count">-</span>
+              <div class="btn-group">
+                <select id="vuln-filter-node"><option value="">Todos los nodos</option></select>
+                <select id="vuln-filter-sev">
+                  <option value="">Todas las severidades</option>
+                  <option value="KEV">Solo CISA KEV</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
+                </select>
+                <button class="btn btn-sec" id="btn-vuln-all">Ver todas</button>
+              </div>
             </div>
+            <div id="admin-vulns-summary" class="btn-group" style="margin-bottom:0.65rem"></div>
             <div class="table-wrap">
               <table>
                 <thead>
@@ -273,6 +285,14 @@
                 </thead>
                 <tbody id="admin-vulns-tbody"></tbody>
               </table>
+            </div>
+            <div class="toolbar" style="margin-top:0.75rem;margin-bottom:0">
+              <span class="subtitle" id="admin-vulns-count">-</span>
+              <div class="btn-group">
+                <button class="btn btn-sec" id="btn-vuln-prev" disabled>◀ Anterior</button>
+                <span class="subtitle" id="vuln-page-info">-</span>
+                <button class="btn btn-sec" id="btn-vuln-next" disabled>Siguiente ▶</button>
+              </div>
             </div>
           </div>
 

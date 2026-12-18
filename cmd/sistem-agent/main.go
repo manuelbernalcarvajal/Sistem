@@ -364,6 +364,9 @@ func cmdUpdateNow() {
 		st.PendingUpdates = 0
 		st.NeedsReboot = updater.RebootRequiredNow()
 		log.Println("Upgrade completed successfully.")
+		if cfg.Token != "" {
+			NewInventorySyncer().SyncIfChanged(ctx, cfg)
+		}
 	} else {
 		log.Println("System is already up to date.")
 	}
@@ -663,6 +666,9 @@ func runDaemon() {
 						needCoord = true
 						_ = saveJSONFile(defaultStatePath, st, 0644)
 						mu.Unlock()
+						if cfg.Token != "" {
+							go invSyncer.SyncIfChanged(ctx, cfg)
+						}
 					}
 				} else {
 					log.Println("Nightly check: no pending updates.")
