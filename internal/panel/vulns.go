@@ -21,12 +21,19 @@ import (
 
 const (
 	osvQueryBatchURL = "https://api.osv.dev/v1/querybatch"
+	osvVulnBaseURL   = "https://api.osv.dev/v1/vulns/"
 	cisaKEVURL       = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 	kevRefreshEvery  = 6 * time.Hour
 	scanEvery        = 4 * time.Hour
 )
 
 var validPkgNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+var cveExtractRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
+
+type osvVulnDetail struct {
+	Severity string
+	Aliases  []string
+}
 
 type VulnFinding struct {
 	Node       string    `json:"node"`
@@ -55,14 +62,16 @@ type vulnsFile struct {
 }
 
 type VulnScanner struct {
-	path      string
-	osvURL    string
-	kevURL    string
-	client    *http.Client
-	mu        sync.Mutex
-	data      vulnsFile
-	kevSet    map[string]bool
-	lastKEV   time.Time
+	path        string
+	osvURL      string
+	osvVulnURL  string
+	kevURL      string
+	client      *http.Client
+	mu          sync.Mutex
+	data        vulnsFile
+	kevSet      map[string]bool
+	lastKEV     time.Time
+	vulnDetails map[string]osvVulnDetail
 	scanTrigger chan struct{}
 }
 
@@ -73,10 +82,12 @@ func NewVulnScanner(path string) (*VulnScanner, error) {
 	vs := &VulnScanner{
 		path:        path,
 		osvURL:      osvQueryBatchURL,
+		osvVulnURL:  osvVulnBaseURL,
 		kevURL:      cisaKEVURL,
 		client:      &http.Client{Timeout: 25 * time.Second},
 		data:        vulnsFile{Nodes: make(map[string]*nodeInventory)},
 		kevSet:      make(map[string]bool),
+		vulnDetails: make(map[string]osvVulnDetail),
 		scanTrigger: make(chan struct{}, 1),
 	}
 	if raw, err := os.ReadFile(path); err == nil {
@@ -156,6 +167,21 @@ func (v *VulnScanner) UrgentPackagesFor(keyID string) []string {
 	return out
 }
 
+func severityRank(s string) int {
+	switch strings.ToUpper(s) {
+	case "CRITICAL":
+		return 4
+	case "HIGH":
+		return 3
+	case "MEDIUM":
+		return 2
+	case "LOW":
+		return 1
+	default:
+		return 0
+	}
+}
+
 func (v *VulnScanner) ListFindings() []VulnFinding {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -169,6 +195,10 @@ func (v *VulnScanner) ListFindings() []VulnFinding {
 		}
 		if out[i].Urgent != out[j].Urgent {
 			return out[i].Urgent
+		}
+		ri, rj := severityRank(out[i].Severity), severityRank(out[j].Severity)
+		if ri != rj {
+			return ri > rj
 		}
 		if out[i].Node != out[j].Node {
 			return out[i].Node < out[j].Node
@@ -375,23 +405,48 @@ func (v *VulnScanner) queryOSVForNode(ctx context.Context, nodeName, eco string,
 			return nil, err
 		}
 
+		detailLookups := 0
 		for i, r := range res.Results {
 			if i >= len(chunk) || len(r.Vulns) == 0 {
 				continue
 			}
 			pkg := chunk[i]
 			for _, vuln := range r.Vulns {
-				inKEV := kev[strings.ToUpper(vuln.ID)]
-				for _, al := range vuln.Aliases {
-					if kev[strings.ToUpper(al)] {
-						inKEV = true
-						break
+				sev := strings.ToUpper(strings.TrimSpace(vuln.DatabaseSpecific.Severity))
+				aliases := vuln.Aliases
+				if sev == "" && v.osvVulnURL != "" && detailLookups < 200 {
+					if d, fetched, ok := v.fetchVulnDetail(ctx, vuln.ID); ok {
+						if d.Severity != "" {
+							sev = d.Severity
+						}
+						if len(aliases) == 0 {
+							aliases = d.Aliases
+						}
+						if fetched {
+							detailLookups++
+						}
 					}
 				}
-				sev := strings.ToUpper(strings.TrimSpace(vuln.DatabaseSpecific.Severity))
 				if sev == "" {
 					sev = "MEDIUM"
 				}
+
+				upperID := strings.ToUpper(vuln.ID)
+				inKEV := kev[upperID]
+				if !inKEV {
+					if cve := cveExtractRe.FindString(upperID); cve != "" && kev[cve] {
+						inKEV = true
+					}
+				}
+				if !inKEV {
+					for _, al := range aliases {
+						if kev[strings.ToUpper(al)] {
+							inKEV = true
+							break
+						}
+					}
+				}
+
 				urgent := inKEV || sev == "CRITICAL" || sev == "HIGH"
 				findings = append(findings, VulnFinding{
 					Node:       nodeName,
@@ -407,4 +462,52 @@ func (v *VulnScanner) queryOSVForNode(ctx context.Context, nodeName, eco string,
 		}
 	}
 	return findings, nil
+}
+
+func (v *VulnScanner) fetchVulnDetail(ctx context.Context, id string) (detail osvVulnDetail, fetched bool, ok bool) {
+	v.mu.Lock()
+	if d, exists := v.vulnDetails[id]; exists {
+		v.mu.Unlock()
+		return d, false, true
+	}
+	v.mu.Unlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.osvVulnURL+id, nil)
+	if err != nil {
+		return osvVulnDetail{}, false, false
+	}
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return osvVulnDetail{}, true, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return osvVulnDetail{}, true, false
+	}
+
+	var raw struct {
+		Aliases          []string `json:"aliases"`
+		DatabaseSpecific struct {
+			Severity       string `json:"severity"`
+			UbuntuPriority string `json:"ubuntu_priority"`
+		} `json:"database_specific"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&raw); err != nil {
+		return osvVulnDetail{}, true, false
+	}
+
+	sev := strings.ToUpper(strings.TrimSpace(raw.DatabaseSpecific.Severity))
+	if sev == "" {
+		sev = strings.ToUpper(strings.TrimSpace(raw.DatabaseSpecific.UbuntuPriority))
+	}
+	d := osvVulnDetail{
+		Severity: sev,
+		Aliases:  raw.Aliases,
+	}
+	v.mu.Lock()
+	if len(v.vulnDetails) < 5000 {
+		v.vulnDetails[id] = d
+	}
+	v.mu.Unlock()
+	return d, true, true
 }

@@ -311,7 +311,8 @@ async function loadAdminNodes() {
 
   document.getElementById('admin-tbody').innerHTML = nodes.map(n => {
     const r = n.report || {};
-    const reb = r.reboot_required ? ` · Reinicio (${r.auto_reboot_enabled ? 'sáb' : 'manual'})` : '';
+    const autoReb = `Auto-reinicio: ${r.auto_reboot_enabled ? 'Sí' : 'No'}`;
+    const reb = r.reboot_required ? ' · Reinicio pendiente' : '';
     return `
       <tr>
         <td><strong>${escHTML(n.name)}</strong></td>
@@ -323,7 +324,7 @@ async function loadAdminNodes() {
         <td>${(r.cpu_usage_pct || 0).toFixed(1)}% · ${(r.load_avg_1 || 0).toFixed(2)} / ${(r.load_avg_5 || 0).toFixed(2)} / ${(r.load_avg_15 || 0).toFixed(2)}</td>
         <td>${fmtUptime(r.uptime_seconds)}</td>
         <td>${escHTML(fmtAgo(n.last_seen_at))}</td>
-        <td>${r.pending_updates || 0} paq.${escHTML(reb)}</td>
+        <td>${r.pending_updates || 0} paq. · ${autoReb}${escHTML(reb)}</td>
         <td>${escHTML(fmtDate(r.last_update_at))} · ${escHTML(r.last_update_status || 'sin historial')}</td>
       </tr>
     `;
