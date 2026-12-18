@@ -52,6 +52,8 @@ table inet sistem_incus {
     iifname "incusbr*" ct state established,related accept
     iifname "incusbr*" udp dport { 53, 67, 68, 547 } accept
     iifname "incusbr*" tcp dport 53 accept
+    iifname "incusbr*" icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+    iifname "incusbr*" icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld2-listener-report } accept
     iifname "incusbr*" drop
   }
 }
@@ -349,6 +351,42 @@ func StatusSummary(ctx context.Context) string {
 	sb.WriteString(fmt.Sprintf("Incus Service:   %s\n", svc))
 	sb.WriteString(fmt.Sprintf("Incus Web UI:    %s\n", addr))
 	sb.WriteString(fmt.Sprintf("Host Firewall:   %s\n", fw))
+
+	ipFwd, _ := runCmd(ctx, nil, "sysctl", "-n", "net.ipv4.ip_forward")
+	ip6Fwd, _ := runCmd(ctx, nil, "sysctl", "-n", "net.ipv6.conf.all.forwarding")
+	sb.WriteString(fmt.Sprintf("IP Forwarding:   v4=%s v6=%s\n", ipFwd, ip6Fwd))
+
+	for _, br := range ActiveManagedBridges(ctx) {
+		dnsOut, dnsErr := runCmd(ctx, nil, "pgrep", "-af", "dnsmasq.*"+br)
+		dnsState := "not running"
+		if dnsErr == nil && dnsOut != "" {
+			dnsState = "running"
+		}
+		leasesOut, _ := runCmd(ctx, nil, "incus", "network", "list-leases", br, "--format=csv")
+		leaseCount := 0
+		for _, l := range strings.Split(strings.TrimSpace(leasesOut), "\n") {
+			if strings.TrimSpace(l) != "" {
+				leaseCount++
+			}
+		}
+		sb.WriteString(fmt.Sprintf("Bridge %-8s: dnsmasq=%s, leases=%d\n", br, dnsState, leaseCount))
+	}
+
+	if iptIn, err := runCmd(ctx, nil, "iptables", "-S", "INPUT"); err == nil {
+		if _, _, reason := InputNeedsFix(iptIn, "incusbr0", "udp", "67"); reason != "" {
+			sb.WriteString("iptables INPUT:  BLOCKED (" + reason + ")\n")
+		} else {
+			sb.WriteString("iptables INPUT:  OK\n")
+		}
+	}
+	if iptFwd, err := runCmd(ctx, nil, "iptables", "-S", "FORWARD"); err == nil {
+		needIn, needOut, reason := ForwardNeedsFix(iptFwd, "incusbr0")
+		if needIn || needOut {
+			sb.WriteString("iptables FWD:    BLOCKED (" + reason + ")\n")
+		} else {
+			sb.WriteString("iptables FWD:    OK\n")
+		}
+	}
 	return sb.String()
 }
 
@@ -428,7 +466,6 @@ func ForwardNeedsFix(rulesOutput, iface string) (needIn bool, needOut bool, reas
 			}
 			continue
 		}
-		// Catch-all REJECT or DROP rule (not scoped to a specific interface)
 		if (strings.Contains(line, " -j REJECT") || strings.Contains(line, " -j DROP")) &&
 			!strings.Contains(line, " -i ") && !strings.Contains(line, " -o ") && blockIdx == -1 {
 			blockIdx = i
@@ -456,17 +493,102 @@ func ForwardNeedsFix(rulesOutput, iface string) (needIn bool, needOut bool, reas
 	return false, false, ""
 }
 
-// EnsureForwardingAllowed checks iptables and ip6tables FORWARD chains and,
-// only if a blocking REJECT/DROP or DROP policy is present, inserts ACCEPT
-// rules for active Incus bridges at position 1 (-i first, -o second).
+// InputNeedsFix checks if `iptables -S INPUT` has a catch-all REJECT/DROP (or policy DROP)
+// blocking DHCP/DNS traffic from `iface` on `proto`/`dport`.
+func InputNeedsFix(rulesOutput, iface, proto, dport string) (need bool, idx int, reason string) {
+	lines := strings.Split(strings.TrimSpace(rulesOutput), "\n")
+	policyDrop := false
+	blockIdx := -1
+	acceptIdx := -1
+
+	inToken := "-i " + iface + " "
+	protoToken := "-p " + proto + " "
+	dportToken := "--dport " + dport + " "
+
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "-P INPUT DROP" {
+			policyDrop = true
+			continue
+		}
+		if !strings.HasPrefix(line, "-A INPUT ") {
+			continue
+		}
+		if strings.HasSuffix(line, " -j ACCEPT") {
+			if strings.Contains(line, inToken) && strings.Contains(line, protoToken) && strings.Contains(line, dportToken) && acceptIdx == -1 {
+				acceptIdx = i
+			}
+			continue
+		}
+		if (strings.Contains(line, " -j REJECT") || strings.Contains(line, " -j DROP")) &&
+			!strings.Contains(line, " -i ") && !strings.Contains(line, " -o ") && blockIdx == -1 {
+			blockIdx = i
+		}
+	}
+
+	if !policyDrop && blockIdx == -1 {
+		return false, -1, ""
+	}
+	if blockIdx != -1 {
+		if acceptIdx == -1 || acceptIdx > blockIdx {
+			return true, blockIdx, "blocking REJECT/DROP rule in INPUT before DHCP/DNS rule"
+		}
+		return false, -1, ""
+	}
+	if acceptIdx == -1 {
+		return true, -1, "INPUT policy DROP without bridge DHCP/DNS rule"
+	}
+	return false, -1, ""
+}
+
+// EnsureForwardingAllowed checks iptables and ip6tables INPUT (DHCP/DNS) and FORWARD
+// chains and, only if a blocking REJECT/DROP or DROP policy is present, inserts ACCEPT
+// rules for active Incus bridges at position 1.
 func EnsureForwardingAllowed(ctx context.Context) []string {
 	bridges := ActiveManagedBridges(ctx)
 	var actions []string
+
+	type inputRule struct {
+		proto string
+		dport string
+	}
+	v4InputRules := []inputRule{
+		{proto: "udp", dport: "67"},
+		{proto: "udp", dport: "53"},
+		{proto: "tcp", dport: "53"},
+	}
+	v6InputRules := []inputRule{
+		{proto: "udp", dport: "547"},
+		{proto: "udp", dport: "53"},
+		{proto: "tcp", dport: "53"},
+	}
 
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			continue
 		}
+
+		if inOut, err := runCmd(ctx, nil, tool, "-S", "INPUT"); err == nil {
+			rulesToCheck := v4InputRules
+			if tool == "ip6tables" {
+				rulesToCheck = v6InputRules
+			}
+			for _, iface := range bridges {
+				for _, ir := range rulesToCheck {
+					need, _, reason := InputNeedsFix(inOut, iface, ir.proto, ir.dport)
+					if !need {
+						continue
+					}
+					if _, err := runCmd(ctx, nil, tool, "-C", "INPUT", "-i", iface, "-p", ir.proto, "--dport", ir.dport, "-j", "ACCEPT"); err == nil {
+						_, _ = runCmd(ctx, nil, tool, "-D", "INPUT", "-i", iface, "-p", ir.proto, "--dport", ir.dport, "-j", "ACCEPT")
+					}
+					if _, err := runCmd(ctx, nil, tool, "-I", "INPUT", "1", "-i", iface, "-p", ir.proto, "--dport", ir.dport, "-j", "ACCEPT"); err == nil {
+						actions = append(actions, fmt.Sprintf("%s INPUT (-i %s %s/%s) repaired: %s", tool, iface, ir.proto, ir.dport, reason))
+					}
+				}
+			}
+		}
+
 		out, err := runCmd(ctx, nil, tool, "-S", "FORWARD")
 		if err != nil {
 			continue
@@ -496,4 +618,34 @@ func EnsureForwardingAllowed(ctx context.Context) []string {
 		}
 	}
 	return actions
+}
+
+// CreatePhysicalProfile creates an optional `macvlan-public` Incus profile
+// attached to the specified (or default-route) physical NIC without modifying `default`.
+func CreatePhysicalProfile(ctx context.Context, iface string) (string, error) {
+	iface = strings.TrimSpace(iface)
+	if iface == "" {
+		routeOut, rErr := runCmd(ctx, nil, "ip", "route", "show", "default")
+		if rErr == nil {
+			fields := strings.Fields(routeOut)
+			for i := 0; i+1 < len(fields); i++ {
+				if fields[i] == "dev" {
+					iface = fields[i+1]
+					break
+				}
+			}
+		}
+	}
+	if iface == "" {
+		return "", fmt.Errorf("could not detect default physical interface; pass it explicitly: incus-host net-physical <iface>")
+	}
+
+	const prof = "macvlan-public"
+	_, _ = runCmd(ctx, nil, "incus", "profile", "create", prof)
+	if out, err := runCmd(ctx, nil, "incus", "profile", "device", "add", prof, "eth0", "nic", "nictype=macvlan", "parent="+iface); err != nil {
+		if !strings.Contains(out, "already exists") {
+			return iface, fmt.Errorf("failed to attach macvlan device: %w (%s)", err, out)
+		}
+	}
+	return iface, nil
 }

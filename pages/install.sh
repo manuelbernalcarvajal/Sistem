@@ -53,7 +53,9 @@ if [ "$PKG" = "sistem-agent" ]; then
   echo ""
   echo "Modo Hipervisor Incus (opcional, solo en el host físico Incus):"
   echo "  sudo sistem-agent incus-host enable     # Instala/arma Incus + Web UI + KVM + firewall aislado"
-  echo "  sudo sistem-agent incus-host status"
+  echo "  sudo sistem-agent incus-host status     # Diagnóstico completo (ip_forward, dnsmasq, leases, firewall)"
+  echo "  sudo sistem-agent incus-host repair     # Repara INPUT (DHCP/DNS) y FORWARD bloqueados"
+  echo "  sudo sistem-agent incus-host net-physical [iface]  # Perfil opcional macvlan (aviso VPS)"
   echo "  sudo sistem-agent incus-host disable"
 else
   echo "Comandos útiles:"

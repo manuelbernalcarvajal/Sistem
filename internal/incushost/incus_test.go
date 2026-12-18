@@ -16,6 +16,26 @@ func TestNftablesRules(t *testing.T) {
 	if !strings.Contains(rules, "udp dport { 53, 67, 68, 547 } accept") {
 		t.Fatal("missing DHCP/DNS allow rules")
 	}
+	if !strings.Contains(rules, "nd-router-solicit") {
+		t.Fatal("missing ICMPv6 neighbor discovery allow rules")
+	}
+}
+
+func TestInputNeedsFix(t *testing.T) {
+	blocked := `-P INPUT ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited`
+	need, _, reason := InputNeedsFix(blocked, "incusbr0", "udp", "67")
+	if !need || reason == "" {
+		t.Fatal("expected InputNeedsFix to detect blocking REJECT on DHCPv4")
+	}
+
+	okRules := `-P INPUT ACCEPT
+-A INPUT -i incusbr0 -p udp -m udp --dport 67 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited`
+	need, _, _ = InputNeedsFix(okRules, "incusbr0", "udp", "67")
+	if need {
+		t.Fatal("expected no fix needed when DHCPv4 ACCEPT is before REJECT")
+	}
 }
 
 func TestParseManagedBridges(t *testing.T) {

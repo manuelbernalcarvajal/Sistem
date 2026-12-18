@@ -92,7 +92,8 @@ Usage:
                     [--api <api.domain>]
   sistem-agent unlink                                      Remove panel link configuration
   sistem-agent auto-reboot <enable|disable|status>         Toggle automatic Saturday reboots
-  sistem-agent incus-host <enable|disable|status>          Configure full Incus hypervisor mode
+  sistem-agent incus-host <enable|disable|status|repair|net-physical>
+                                                           Manage Incus hypervisor & network repair
   sistem-agent status                                      Show timezone, schedule & link status
   sistem-agent update-now                                  Run unattended APT upgrade now
   sistem-agent version                                     Print version`)
@@ -178,12 +179,26 @@ func cmdIncusHost(args []string) {
 		}
 		actions := incushost.EnsureForwardingAllowed(ctx)
 		if len(actions) == 0 {
-			fmt.Println("Incus FORWARD rules OK (no blocking REJECT/DROP rules found).")
+			fmt.Println("Incus INPUT/FORWARD rules OK (no blocking REJECT/DROP rules found).")
 		} else {
 			for _, a := range actions {
 				fmt.Println(a)
 			}
 		}
+		fmt.Print(incushost.StatusSummary(ctx))
+
+	case "net-physical":
+		iface := ""
+		if len(args) > 1 {
+			iface = args[1]
+		}
+		usedIface, err := incushost.CreatePhysicalProfile(ctx, iface)
+		if err != nil {
+			log.Fatalf("Failed to create physical macvlan profile: %v", err)
+		}
+		fmt.Printf("Optional profile 'macvlan-public' created on interface %s.\n", usedIface)
+		fmt.Println("NOTE: On VPS/Oracle Cloud, your provider may require allowed MAC/IP addresses for macvlan.")
+		fmt.Println("Usage: incus launch images:debian/12 mi-vm --profile default --profile macvlan-public")
 
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n", args[0])
