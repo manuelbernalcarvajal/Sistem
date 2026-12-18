@@ -16,21 +16,19 @@ import (
 	_ "time/tzdata"
 )
 
-// DetectTimezone determines the local IANA timezone.
-// If the system is configured to a non-UTC timezone, it uses it.
-// If the system is on UTC/Local (common in fresh Incus containers), it queries IP geolocation
-// and falls back to time.Local if offline.
+// DetectTimezone determines the local IANA timezone by physical region (IP geolocation)
+// first, so an incorrect host/container clock timezone does not skew nighttime schedules.
+// Falls back to /etc/timezone or time.Local when offline.
 func DetectTimezone(ctx context.Context) (*time.Location, string) {
-	if sysTZ := readSystemTimezone(); sysTZ != "" && !isUTC(sysTZ) {
-		if loc, err := time.LoadLocation(sysTZ); err == nil {
-			return loc, sysTZ
-		}
-	}
-
-	// Try IP-based timezone detection
 	if geoTZ := detectTimezoneByIP(ctx); geoTZ != "" {
 		if loc, err := time.LoadLocation(geoTZ); err == nil {
 			return loc, geoTZ
+		}
+	}
+
+	if sysTZ := readSystemTimezone(); sysTZ != "" && !isUTC(sysTZ) {
+		if loc, err := time.LoadLocation(sysTZ); err == nil {
+			return loc, sysTZ
 		}
 	}
 
@@ -65,7 +63,6 @@ func readSystemTimezone() string {
 func detectTimezoneByIP(ctx context.Context) string {
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Primary: ipapi.co plain text timezone endpoint
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipapi.co/timezone/", nil)
 	if err == nil {
 		req.Header.Set("User-Agent", "sistem-agent/1.0")
@@ -81,7 +78,6 @@ func detectTimezoneByIP(ctx context.Context) string {
 		}
 	}
 
-	// Fallback: worldtimeapi.org
 	req2, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://worldtimeapi.org/api/ip", nil)
 	if err == nil {
 		req2.Header.Set("User-Agent", "sistem-agent/1.0")
@@ -102,12 +98,11 @@ func detectTimezoneByIP(ctx context.Context) string {
 }
 
 // NightlySlotOffset returns a deterministic offset between 0 and 150 minutes
-// (02:00 to 04:30 local time) based on machineID so containers on the same host
-// don't all upgrade at the exact same second.
+// (02:00 to 04:30 local time) based on machineID.
 func NightlySlotOffset(machineID string) time.Duration {
 	sum := sha256.Sum256([]byte(machineID))
 	val := binary.BigEndian.Uint32(sum[:4])
-	mins := int(val % 150) // 02:00 .. 04:29
+	mins := int(val % 150)
 	secs := int((val >> 8) % 60)
 	return time.Duration(mins)*time.Minute + time.Duration(secs)*time.Second
 }
@@ -123,34 +118,105 @@ func NextUpdateAt(now time.Time, loc *time.Location, machineID string) time.Time
 	return todaySlot
 }
 
-// CheckPendingUpdates runs apt-get update and simulates dist-upgrade to count pending packages.
-func CheckPendingUpdates(ctx context.Context) (int, error) {
+// NextSaturdayUpdateAt returns the next Saturday nighttime slot using the same
+// hour/minute as baseSlot.
+func NextSaturdayUpdateAt(now time.Time, loc *time.Location, baseSlot time.Time) time.Time {
+	localNow := now.In(loc)
+	localBase := baseSlot.In(loc)
+	daysUntilSat := (int(time.Saturday) - int(localNow.Weekday()) + 7) % 7
+	candidate := time.Date(
+		localNow.Year(), localNow.Month(), localNow.Day(),
+		localBase.Hour(), localBase.Minute(), localBase.Second(), 0, loc,
+	).AddDate(0, 0, daysUntilSat)
+	if !localNow.Before(candidate) {
+		candidate = candidate.AddDate(0, 0, 7)
+	}
+	return candidate
+}
+
+// IsSaturdayNight returns true if now in loc is Saturday during the early morning
+// maintenance window (00:00–06:00).
+func IsSaturdayNight(now time.Time, loc *time.Location) bool {
+	l := now.In(loc)
+	return l.Weekday() == time.Saturday && l.Hour() < 6
+}
+
+// RebootRequiredNow checks if /var/run/reboot-required exists on the host.
+func RebootRequiredNow() bool {
+	_, err := os.Stat("/var/run/reboot-required")
+	return err == nil
+}
+
+var rebootPackagePrefixes = []string{
+	"linux-image",
+	"linux-headers",
+	"linux-modules",
+	"systemd",
+	"libc6",
+	"dbus",
+	"udev",
+	"initramfs-tools",
+}
+
+func isRebootPackage(line string) bool {
+	lower := strings.ToLower(line)
+	for _, p := range rebootPackagePrefixes {
+		if strings.Contains(lower, " "+p) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckPendingDetails runs apt-get update and simulates dist-upgrade to count
+// total pending packages and whether any require a reboot.
+func CheckPendingDetails(ctx context.Context) (pending int, needsReboot bool, err error) {
 	updCmd := exec.CommandContext(ctx, "apt-get", "update", "-qq")
 	updCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 	if out, err := updCmd.CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("apt-get update failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		return 0, false, fmt.Errorf("apt-get update failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 
 	simCmd := exec.CommandContext(ctx, "apt-get", "-s", "-o", "Debug::NoLocking=true", "dist-upgrade")
 	simCmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 	out, err := simCmd.CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("apt-get simulate failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		return 0, false, fmt.Errorf("apt-get simulate failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 
-	count := 0
+	needsReboot = RebootRequiredNow()
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		if bytes.HasPrefix(line, []byte("Inst ")) {
-			count++
+			pending++
+			if isRebootPackage(string(line)) {
+				needsReboot = true
+			}
 		}
 	}
-	return count, nil
+	return pending, needsReboot, nil
 }
 
-// RunUnattendedUpgrade performs a full non-interactive apt-get dist-upgrade
-// (including self-updating sistem-agent / sistem-panel if a new .deb is available).
-func RunUnattendedUpgrade(ctx context.Context) error {
+// CheckPendingUpdates keeps compatibility with callers needing only package count.
+func CheckPendingUpdates(ctx context.Context) (int, error) {
+	count, _, err := CheckPendingDetails(ctx)
+	return count, err
+}
+
+// RunUnattendedUpgrade performs a non-interactive APT upgrade.
+// When isSaturday is false and reboot-triggering packages are pending, it uses
+// safe `upgrade` (without kernel/new-dependency dist-upgrade) or skips rebooting,
+// reserving full dist-upgrade + reboot for Saturday early morning.
+func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool) (rebooted bool, err error) {
 	env := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+
+	upgradeCmd := "dist-upgrade"
+	if !isSaturday {
+		_, needsReboot, chkErr := CheckPendingDetails(ctx)
+		if chkErr == nil && needsReboot {
+			// On non-Saturdays, only apply non-rebooting safe upgrades
+			upgradeCmd = "upgrade"
+		}
+	}
 
 	steps := [][]string{
 		{"apt-get", "update", "-qq"},
@@ -158,7 +224,7 @@ func RunUnattendedUpgrade(ctx context.Context) error {
 			"apt-get", "-y",
 			"-o", "Dpkg::Options::=--force-confdef",
 			"-o", "Dpkg::Options::=--force-confold",
-			"dist-upgrade",
+			upgradeCmd,
 		},
 		{"apt-get", "-y", "autoremove"},
 	}
@@ -167,8 +233,15 @@ func RunUnattendedUpgrade(ctx context.Context) error {
 		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			return false, fmt.Errorf("%s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
-	return nil
+
+	if isSaturday && autoReboot && RebootRequiredNow() {
+		cmd := exec.CommandContext(ctx, "systemctl", "reboot")
+		if err := cmd.Start(); err == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }

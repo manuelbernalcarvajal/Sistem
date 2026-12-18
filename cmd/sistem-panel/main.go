@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -27,7 +28,9 @@ var Version = "0.1.0-dev"
 
 const (
 	defaultStatePath         = "/var/lib/sistem-panel/state.json"
+	defaultHistoryPath       = "/var/lib/sistem-panel/history.json"
 	defaultConfigPath        = "/etc/sistem/panel.json"
+	defaultAdminCfgPath      = "/etc/sistem/admin.json"
 	defaultTelegramCfgPath   = "/etc/sistem/telegram.json"
 	defaultTelegramStatePath = "/var/lib/sistem-panel/telegram_state.json"
 )
@@ -51,6 +54,8 @@ func main() {
 		cmdToken(os.Args[2:])
 	case "telegram":
 		cmdTelegram(os.Args[2:])
+	case "admin":
+		cmdAdmin(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("sistem-panel %s\n", Version)
 	case "help", "-h", "--help":
@@ -73,6 +78,9 @@ Usage:
   sistem-panel telegram enable --token <bot_token>
   sistem-panel telegram disable
   sistem-panel telegram status
+  sistem-panel admin enable [--password <password>]
+  sistem-panel admin disable
+  sistem-panel admin status
   sistem-panel version`)
 }
 
@@ -138,6 +146,9 @@ func cmdToken(args []string) {
 		if err != nil {
 			log.Fatalf("Failed to delete token: %v", err)
 		}
+		if hs, err := panel.NewHistoryStore(defaultHistoryPath); err == nil {
+			hs.DeleteNode(deleted.KeyID)
+		}
 		fmt.Printf("Deleted token %s (%s). Future requests with this token will be rejected.\n", deleted.KeyID, deleted.Name)
 
 	default:
@@ -159,6 +170,11 @@ func cmdServe(args []string) {
 	if err != nil {
 		log.Fatalf("Failed to initialize store: %v", err)
 	}
+	historyStore, err := panel.NewHistoryStore(defaultHistoryPath)
+	if err != nil {
+		log.Fatalf("Failed to initialize history store: %v", err)
+	}
+	coord := panel.NewCoordinator(panel.DefaultCoordEvalDelay)
 
 	baseDom := strings.ToLower(strings.TrimSpace(*domain))
 	apiDom := strings.ToLower(strings.TrimSpace(*apiDomain))
@@ -180,19 +196,19 @@ func cmdServe(args []string) {
 			isAPIHost = strings.HasPrefix(host, "api.")
 		}
 
-		if isAPIHost || r.URL.Path == "/api-v1/report" {
-			handleAPI(w, r, store)
+		if isAPIHost || r.URL.Path == "/api-v1/report" || r.URL.Path == "/api-v1/schedule" {
+			handleAPI(w, r, store, historyStore, coord)
 			return
 		}
-		handleDashboard(w, r, store, indexHTML)
+		handleDashboard(w, r, store, historyStore, indexHTML)
 	})
 
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      25 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -223,19 +239,10 @@ func cmdServe(args []string) {
 	_ = srv.Shutdown(shutCtx)
 }
 
-func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store) {
-	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-		return
-	}
-	if r.URL.Path != "/api-v1/report" && r.URL.Path != "/v1/report" {
-		http.NotFound(w, r)
-		return
-	}
+func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel.Store) (panel.TokenRecord, []byte, bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
 	keyID := r.Header.Get(security.HeaderKeyID)
@@ -245,117 +252,276 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store) {
 
 	if keyID == "" || ts == "" || nonce == "" || sig == "" {
 		http.Error(w, "missing authentication headers", http.StatusUnauthorized)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
 	rec, ok, err := store.GetToken(keyID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 	if !ok {
 		http.Error(w, "invalid or revoked token", http.StatusUnauthorized)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
 		http.Error(w, "failed to read body", http.StatusBadRequest)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
 	now := time.Now().UTC()
 	if err := security.VerifyRequest(rec.Secret, r.Method, r.URL.Path, ts, nonce, sig, body, now); err != nil {
 		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
 	if !store.CheckAndRecordNonce(keyID, nonce, now) {
 		http.Error(w, "replayed request", http.StatusUnauthorized)
-		return
+		return panel.TokenRecord{}, nil, false
 	}
 
-	var report protocol.TelemetryReport
-	if err := json.Unmarshal(body, &report); err != nil {
-		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
-		return
-	}
-
-	if err := store.RecordReport(keyID, report, now); err != nil {
-		http.Error(w, "failed to store report", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	return rec, body, true
 }
 
-func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, indexHTML []byte) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, coord *panel.Coordinator) {
+	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
 		return
 	}
 
 	switch r.URL.Path {
+	case "/api-v1/report", "/v1/report":
+		rec, body, ok := authenticateAPIRequest(w, r, store)
+		if !ok {
+			return
+		}
+		var report protocol.TelemetryReport
+		if err := json.Unmarshal(body, &report); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+
+		now := time.Now().UTC()
+		// Check if there was a silent outage (>2 min gap) before updating state
+		if nodes, err := store.ListNodes(now); err == nil {
+			for _, existing := range nodes {
+				if existing.KeyID == rec.KeyID && now.Sub(existing.LastSeenAt) > 2*time.Minute {
+					historyStore.RecordOutage(rec.KeyID, rec.Name, existing.LastSeenAt, now, now)
+				}
+			}
+		}
+
+		if err := store.RecordReport(rec.KeyID, report, now); err != nil {
+			http.Error(w, "failed to store report", http.StatusInternalServerError)
+			return
+		}
+
+		ramPct, cpuPct, diskPct := computePercentages(report)
+		historyStore.RecordSample(rec.KeyID, rec.Name, ramPct, cpuPct, diskPct, now)
+		if report.Outage != nil {
+			historyStore.RecordOutage(rec.KeyID, rec.Name, report.Outage.StartedAt, report.Outage.EndedAt, now)
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+
+	case "/api-v1/schedule":
+		rec, body, ok := authenticateAPIRequest(w, r, store)
+		if !ok {
+			return
+		}
+		var req protocol.ScheduleRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+		resp := coord.Evaluate(r.Context(), rec.KeyID, req.ProposedAt, req.Timezone)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML []byte) {
+	adminCfg, adminErr := panel.LoadAdminConfig(defaultAdminCfgPath)
+	adminEnabled := adminErr == nil && adminCfg.Enabled
+
+	switch r.URL.Path {
 	case "/", "/index.html":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(indexHTML)
+
 	case "/api/status":
-		nodes, err := store.ListNodes(time.Now().UTC())
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		now := time.Now().UTC()
+		nodes, err := store.ListNodes(now)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		type publicNodeStatus struct {
-			Name             string    `json:"name"`
-			Online           bool      `json:"online"`
-			LastSeenAt       time.Time `json:"last_seen_at"`
-			RAMLevel         string    `json:"ram_level"`
-			RAMUsedPct       int       `json:"ram_used_pct"`
-			CPULevel         string    `json:"cpu_level"`
-			CPUUsedPct       int       `json:"cpu_used_pct"`
-			DiskTotalBytes   uint64    `json:"disk_total_bytes"`
-			DiskUsableBytes  uint64    `json:"disk_usable_bytes"`
-			Timezone         string    `json:"timezone"`
-			PendingUpdates   int       `json:"pending_updates"`
-			NextUpdateAt     time.Time `json:"next_update_at"`
-			LastUpdateStatus string    `json:"last_update_status,omitempty"`
+			Name              string     `json:"name"`
+			Online            bool       `json:"online"`
+			LastSeenAt        time.Time  `json:"last_seen_at"`
+			RAMLevel          string     `json:"ram_level"`
+			RAMUsedPct        int        `json:"ram_used_pct"`
+			CPULevel          string     `json:"cpu_level"`
+			CPUUsedPct        int        `json:"cpu_used_pct"`
+			DiskLevel         string     `json:"disk_level"`
+			DiskUsedPct       int        `json:"disk_used_pct"`
+			Timezone          string     `json:"timezone"`
+			PendingUpdates    int        `json:"pending_updates"`
+			NextUpdateAt      time.Time  `json:"next_update_at"`
+			LastUpdateStatus  string     `json:"last_update_status,omitempty"`
+			RebootRequired    bool       `json:"reboot_required,omitempty"`
+			RebootScheduledAt *time.Time `json:"reboot_scheduled_at,omitempty"`
+			AutoRebootEnabled bool       `json:"auto_reboot_enabled"`
 		}
 		public := make([]publicNodeStatus, 0, len(nodes))
 		for _, n := range nodes {
 			r := n.Report
-			ramPct := 0
-			if r.RAMTotalBytes > 0 {
-				ramPct = int(((r.RAMTotalBytes - r.RAMUsableBytes) * 100) / r.RAMTotalBytes)
-			}
-			cpuPct := int(r.CPUUsagePct + 0.5)
+			ramPct, cpuPct, diskPct := computePercentages(r)
 			public = append(public, publicNodeStatus{
-				Name:             n.Name,
-				Online:           n.Online,
-				LastSeenAt:       n.LastSeenAt,
-				RAMLevel:         usageLevelLabel(ramPct, 50, 80),
-				RAMUsedPct:       ramPct,
-				CPULevel:         usageLevelLabel(cpuPct, 40, 75),
-				CPUUsedPct:       cpuPct,
-				DiskTotalBytes:   r.DiskTotalBytes,
-				DiskUsableBytes:  r.DiskUsableBytes,
-				Timezone:         r.Timezone,
-				PendingUpdates:   r.PendingUpdates,
-				NextUpdateAt:     r.NextUpdateAt,
-				LastUpdateStatus: r.LastUpdateStatus,
+				Name:              n.Name,
+				Online:            n.Online,
+				LastSeenAt:        n.LastSeenAt,
+				RAMLevel:          usageLevelLabel(ramPct, 50, 80),
+				RAMUsedPct:        ramPct,
+				CPULevel:          usageLevelLabel(cpuPct, 40, 75),
+				CPUUsedPct:        cpuPct,
+				DiskLevel:         usageLevelLabel(diskPct, 50, 80),
+				DiskUsedPct:       diskPct,
+				Timezone:          r.Timezone,
+				PendingUpdates:    r.PendingUpdates,
+				NextUpdateAt:      r.NextUpdateAt,
+				LastUpdateStatus:  r.LastUpdateStatus,
+				RebootRequired:    r.RebootRequired,
+				RebootScheduledAt: r.RebootScheduledAt,
+				AutoRebootEnabled: r.AutoRebootEnabled,
 			})
+		}
+		resp := struct {
+			AdminEnabled bool               `json:"admin_enabled,omitempty"`
+			Nodes        []publicNodeStatus `json:"nodes"`
+		}{
+			AdminEnabled: adminEnabled,
+			Nodes:        public,
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(public)
+		_ = json.NewEncoder(w).Encode(resp)
+
+	case "/api/history":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(historyStore.ListHistory(time.Now().UTC()))
+
+	case "/api/admin/login":
+		if !adminEnabled {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if !adminCfg.VerifyPassword(req.Password) {
+			http.Error(w, "invalid password", http.StatusUnauthorized)
+			return
+		}
+		tok := adminCfg.CreateSessionToken(time.Now().UTC())
+		http.SetCookie(w, &http.Cookie{
+			Name:     panel.AdminCookieName,
+			Value:    tok,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteStrictMode,
+			MaxAge:   12 * 3600,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+
+	case "/api/admin/logout":
+		if !adminEnabled {
+			http.NotFound(w, r)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     panel.AdminCookieName,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteStrictMode,
+			MaxAge:   -1,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+
+	case "/api/admin/nodes":
+		if !adminEnabled {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !panel.IsAdminAuthenticated(r, adminCfg, time.Now().UTC()) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		nodes, err := store.ListNodes(time.Now().UTC())
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(nodes)
+
 	case "/healthz":
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
+
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func computePercentages(r protocol.TelemetryReport) (ramPct, cpuPct, diskPct int) {
+	if r.RAMTotalBytes > 0 {
+		ramPct = int(((r.RAMTotalBytes - r.RAMUsableBytes) * 100) / r.RAMTotalBytes)
+	}
+	cpuPct = int(r.CPUUsagePct + 0.5)
+	if r.DiskTotalBytes > 0 {
+		diskPct = int(((r.DiskTotalBytes - r.DiskUsableBytes) * 100) / r.DiskTotalBytes)
+	}
+	return ramPct, cpuPct, diskPct
 }
 
 func usageLevelLabel(pct, warnAt, highAt int) string {
@@ -459,6 +625,60 @@ func cmdTelegram(args []string) {
 
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown telegram subcommand: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func cmdAdmin(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: sistem-panel admin <enable|disable|status>")
+		os.Exit(1)
+	}
+
+	switch args[0] {
+	case "enable":
+		fs := flag.NewFlagSet("admin enable", flag.ExitOnError)
+		password := fs.String("password", "", "Admin password (prompted if omitted)")
+		_ = fs.Parse(args[1:])
+
+		pw := strings.TrimSpace(*password)
+		if pw == "" {
+			fmt.Print("Enter admin password: ")
+			reader := bufio.NewReader(os.Stdin)
+			line, _ := reader.ReadString('\n')
+			pw = strings.TrimSpace(line)
+		}
+		if len(pw) < 6 {
+			fmt.Fprintln(os.Stderr, "Error: password must be at least 6 characters")
+			os.Exit(1)
+		}
+
+		cfg, err := panel.NewAdminConfig(pw)
+		if err != nil {
+			log.Fatalf("Failed to generate admin config: %v", err)
+		}
+		if err := panel.SaveAdminConfig(defaultAdminCfgPath, cfg); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultAdminCfgPath, err)
+		}
+		fmt.Println("Admin menu enabled on the web panel.")
+
+	case "disable":
+		cfg := panel.AdminConfig{Enabled: false}
+		if err := panel.SaveAdminConfig(defaultAdminCfgPath, cfg); err != nil {
+			log.Fatalf("Failed to save %s: %v", defaultAdminCfgPath, err)
+		}
+		fmt.Println("Admin menu disabled.")
+
+	case "status":
+		cfg, err := panel.LoadAdminConfig(defaultAdminCfgPath)
+		if err != nil || !cfg.Enabled {
+			fmt.Println("Admin Menu:      disabled (factory default)")
+			return
+		}
+		fmt.Println("Admin Menu:      enabled")
+
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown admin subcommand: %s\n", args[0])
 		os.Exit(1)
 	}
 }

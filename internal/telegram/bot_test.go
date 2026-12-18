@@ -90,8 +90,11 @@ func TestBotLiveEditAndFourHourWarningRotation(t *testing.T) {
 	if strings.Contains(msg, "secret-internal-host") || strings.Contains(msg, "Debian") || strings.Contains(msg, "9.9.9") {
 		t.Fatalf("status message leaked sensitive info: %s", msg)
 	}
-	if !strings.Contains(msg, "RAM: <b>Bajo</b>") || !strings.Contains(msg, "CPU: <b>Bajo</b>") {
-		t.Fatalf("expected Bajo RAM/CPU levels, got: %s", msg)
+	if !strings.Contains(msg, "RAM: <b>Bajo</b>") || !strings.Contains(msg, "CPU: <b>Bajo</b>") || !strings.Contains(msg, "Disco: <b>Bajo</b>") {
+		t.Fatalf("expected Bajo RAM/CPU/Disco levels, got: %s", msg)
+	}
+	if strings.Contains(msg, "GiB") {
+		t.Fatalf("expected no raw GiB disk sizes in Telegram message, got: %s", msg)
 	}
 
 	// SyncOnce should trigger 4h warning + fresh status + delete old status

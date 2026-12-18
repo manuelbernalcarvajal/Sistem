@@ -28,14 +28,25 @@
     .container { max-width: 1120px; margin: 0 auto; }
     header {
       display: flex; flex-wrap: wrap; justify-content: space-between;
-      align-items: center; gap: 1rem; margin-bottom: 1.75rem;
+      align-items: center; gap: 1rem; margin-bottom: 1.25rem;
       padding-bottom: 1rem; border-bottom: 1px solid var(--border);
     }
     h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: -0.02em; }
     .subtitle { color: var(--muted); font-size: 0.875rem; }
+    .tabs {
+      display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem;
+    }
+    .tab-btn {
+      background: var(--surface); color: var(--muted); border: 1px solid var(--border);
+      padding: 0.45rem 1rem; border-radius: 8px; cursor: pointer; font-size: 0.88rem; font-weight: 500;
+    }
+    .tab-btn.active {
+      background: var(--accent); color: #fff; border-color: var(--accent);
+    }
+    .hidden { display: none !important; }
     .summary {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 1rem; margin-bottom: 1.75rem;
+      gap: 1rem; margin-bottom: 1.5rem;
     }
     .stat-card {
       background: var(--surface); border: 1px solid var(--border);
@@ -43,6 +54,12 @@
     }
     .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
     .stat-value { font-size: 1.6rem; font-weight: 700; margin-top: 0.25rem; }
+    .reboot-banner {
+      background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1.5rem;
+    }
+    .reboot-banner h2 { font-size: 0.95rem; color: var(--warn); margin-bottom: 0.4rem; }
+    .reboot-banner ul { list-style: none; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.86rem; color: var(--text); }
     .grid {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
       gap: 1rem;
@@ -53,7 +70,6 @@
     }
     .node-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
     .node-name { font-size: 1.05rem; font-weight: 600; }
-    .node-meta { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
     .badge {
       font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.6rem;
       border-radius: 999px; white-space: nowrap;
@@ -63,9 +79,7 @@
     .metric { display: flex; flex-direction: column; gap: 0.3rem; }
     .metric-row { display: flex; justify-content: space-between; font-size: 0.83rem; }
     .metric-row span:first-child { color: var(--muted); }
-    .bar-bg {
-      height: 7px; background: var(--surface-2); border-radius: 999px; overflow: hidden;
-    }
+    .bar-bg { height: 7px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s ease; }
     .bar-warn { background: var(--warn); }
     .bar-err { background: var(--err); }
@@ -75,6 +89,29 @@
       font-size: 0.78rem; color: var(--muted);
     }
     .footer-info strong { color: var(--text); font-weight: 500; display: block; }
+    .legend { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.78rem; color: var(--muted); }
+    .legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .chart-box { background: var(--surface-2); border-radius: 8px; padding: 0.5rem; }
+    svg.spark { width: 100%; height: 110px; display: block; }
+    .admin-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1.5rem;
+    }
+    .admin-login { max-width: 360px; display: flex; flex-direction: column; gap: 0.75rem; }
+    input[type="password"] {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 0.55rem 0.75rem; border-radius: 8px; font-size: 0.9rem;
+    }
+    .btn {
+      background: var(--accent); color: #fff; border: none; padding: 0.55rem 1rem;
+      border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+    }
+    .btn-sec { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin-top: 1rem; }
+    th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.74rem; }
+    .table-wrap { overflow-x: auto; }
     .empty {
       background: var(--surface); border: 1px dashed var(--border);
       border-radius: 12px; padding: 2.5rem; text-align: center; color: var(--muted);
@@ -92,17 +129,89 @@
       <div class="subtitle" id="last-refresh">Actualizando...</div>
     </header>
 
-    <section class="summary">
-      <div class="stat-card"><div class="stat-label">Nodos Registrados</div><div class="stat-value" id="sum-total">-</div></div>
-      <div class="stat-card"><div class="stat-label">En Línea</div><div class="stat-value" id="sum-online" style="color:var(--ok)">-</div></div>
-      <div class="stat-card"><div class="stat-label">Fuera de Línea</div><div class="stat-value" id="sum-offline" style="color:var(--err)">-</div></div>
-      <div class="stat-card"><div class="stat-label">Actualizaciones Pendientes</div><div class="stat-value" id="sum-updates" style="color:var(--warn)">-</div></div>
+    <nav class="tabs">
+      <button class="tab-btn active" id="tab-status" onclick="switchTab('status')">Estado actual</button>
+      <button class="tab-btn" id="tab-history" onclick="switchTab('history')">Histórico (30 días)</button>
+      <button class="tab-btn hidden" id="tab-admin" onclick="switchTab('admin')">Admin</button>
+    </nav>
+
+    <section id="view-status">
+      <section class="summary">
+        <div class="stat-card"><div class="stat-label">Nodos Registrados</div><div class="stat-value" id="sum-total">-</div></div>
+        <div class="stat-card"><div class="stat-label">En Línea</div><div class="stat-value" id="sum-online" style="color:var(--ok)">-</div></div>
+        <div class="stat-card"><div class="stat-label">Fuera de Línea</div><div class="stat-value" id="sum-offline" style="color:var(--err)">-</div></div>
+        <div class="stat-card"><div class="stat-label">Actualizaciones Pendientes</div><div class="stat-value" id="sum-updates" style="color:var(--warn)">-</div></div>
+      </section>
+
+      <section id="reboot-section" class="reboot-banner hidden">
+        <h2>Reinicios programados (Sábado madrugada)</h2>
+        <ul id="reboot-list"></ul>
+      </section>
+
+      <main id="nodes-container" class="grid"></main>
     </section>
 
-    <main id="nodes-container" class="grid"></main>
+    <section id="view-history" class="hidden">
+      <div class="legend" style="margin-bottom:1rem">
+        <span><i class="dot" style="background:#3b82f6"></i> RAM %</span>
+        <span><i class="dot" style="background:#f59e0b"></i> CPU %</span>
+        <span><i class="dot" style="background:#22c55e"></i> Disco %</span>
+        <span><i class="dot" style="background:#ef4444"></i> Parón detectado (&gt;2 min)</span>
+      </div>
+      <div id="history-container" class="grid"></div>
+    </section>
+
+    <section id="view-admin" class="hidden">
+      <div class="admin-box">
+        <div id="admin-login-box" class="admin-login">
+          <h2>Acceso Administrador</h2>
+          <p class="subtitle">Introduce la contraseña configurada en el servidor.</p>
+          <input type="password" id="admin-password" placeholder="Contraseña" />
+          <button class="btn" onclick="adminLogin()">Entrar</button>
+          <div id="admin-error" class="subtitle" style="color:var(--err)"></div>
+        </div>
+        <div id="admin-data-box" class="hidden">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem">
+            <h2>Datos reales de los servidores</h2>
+            <button class="btn btn-sec" onclick="adminLogout()">Cerrar sesión</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nodo</th>
+                  <th>Hostname</th>
+                  <th>SO / Arch</th>
+                  <th>Agente</th>
+                  <th>RAM Libre / Total</th>
+                  <th>Disco Libre / Total</th>
+                  <th>CPU / Load</th>
+                  <th>Uptime</th>
+                  <th>Auto-Reinicio</th>
+                </tr>
+              </thead>
+              <tbody id="admin-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>
+    let currentTab = 'status';
+    const levelColor = { 'Bajo': 'var(--ok)', 'Normal': 'var(--warn)', 'Alto': 'var(--err)' };
+
+    function switchTab(tab) {
+      currentTab = tab;
+      ['status', 'history', 'admin'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('tab-' + t).classList.toggle('active', t === tab);
+      });
+      if (tab === 'history') loadHistory();
+      if (tab === 'admin') loadAdminNodes();
+    }
+
     function fmtBytes(b) {
       if (!b || b <= 0) return '0 B';
       const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -130,21 +239,24 @@
       return 'bar-fill';
     }
 
-    function usageLevel(pct, warnAt, highAt) {
-      if (pct >= highAt) return { label: 'Alto', color: 'var(--err)' };
-      if (pct >= warnAt) return { label: 'Normal', color: 'var(--warn)' };
-      return { label: 'Bajo', color: 'var(--ok)' };
-    }
-
     async function loadStatus() {
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
-        const nodes = await res.json();
+        const payload = await res.json();
+        const nodes = payload.nodes || [];
+
+        if (payload.admin_enabled) {
+          document.getElementById('tab-admin').classList.remove('hidden');
+        }
 
         let online = 0, offline = 0, updates = 0;
+        const reboots = [];
         nodes.forEach(n => {
           if (n.online) online++; else offline++;
           updates += n.pending_updates || 0;
+          if (n.reboot_required) {
+            reboots.push(n);
+          }
         });
 
         document.getElementById('sum-total').textContent = nodes.length;
@@ -153,6 +265,17 @@
         document.getElementById('sum-updates').textContent = updates;
         document.getElementById('last-refresh').textContent = 'Última lectura: ' + new Date().toLocaleTimeString('es-ES');
 
+        const rebootSec = document.getElementById('reboot-section');
+        if (reboots.length > 0) {
+          rebootSec.classList.remove('hidden');
+          document.getElementById('reboot-list').innerHTML = reboots.map(n => {
+            const mode = n.auto_reboot_enabled ? 'reinicio automático el sábado' : 'auto-reinicio desactivado (manual)';
+            return `<li>• <strong>${n.name}</strong>: ${fmtDate(n.reboot_scheduled_at)} (${n.timezone || 'UTC'}) — ${mode}</li>`;
+          }).join('');
+        } else {
+          rebootSec.classList.add('hidden');
+        }
+
         const container = document.getElementById('nodes-container');
         if (nodes.length === 0) {
           container.className = '';
@@ -160,24 +283,21 @@
           return;
         }
 
-        const levelColor = { 'Bajo': 'var(--ok)', 'Normal': 'var(--warn)', 'Alto': 'var(--err)' };
         container.className = 'grid';
         container.innerHTML = nodes.map(n => {
-          const ramUsedPct = n.ram_used_pct || 0;
+          const ramPct = n.ram_used_pct || 0;
           const cpuPct = n.cpu_used_pct || 0;
-          const diskUsedPct = n.disk_total_bytes ? Math.round(((n.disk_total_bytes - n.disk_usable_bytes) / n.disk_total_bytes) * 100) : 0;
+          const diskPct = n.disk_used_pct || 0;
           return `
             <article class="node-card">
               <div class="node-head">
-                <div>
-                  <div class="node-name">${n.name}</div>
-                </div>
+                <div class="node-name">${n.name}</div>
                 <span class="badge ${n.online ? 'badge-ok' : 'badge-err'}">${n.online ? 'Online' : 'Offline'}</span>
               </div>
 
               <div class="metric">
                 <div class="metric-row"><span>Uso de RAM</span><span style="color:${levelColor[n.ram_level] || 'var(--ok)'};font-weight:600">${n.ram_level || 'Bajo'}</span></div>
-                <div class="bar-bg"><div class="${barClass(ramUsedPct)}" style="width:${ramUsedPct}%"></div></div>
+                <div class="bar-bg"><div class="${barClass(ramPct)}" style="width:${ramPct}%"></div></div>
               </div>
 
               <div class="metric">
@@ -186,8 +306,8 @@
               </div>
 
               <div class="metric">
-                <div class="metric-row"><span>Disco Usable</span><span>${fmtBytes(n.disk_usable_bytes)} / ${fmtBytes(n.disk_total_bytes)} (${diskUsedPct}% usado)</span></div>
-                <div class="bar-bg"><div class="${barClass(diskUsedPct)}" style="width:${diskUsedPct}%"></div></div>
+                <div class="metric-row"><span>Uso de Disco</span><span style="color:${levelColor[n.disk_level] || 'var(--ok)'};font-weight:600">${n.disk_level || 'Bajo'}</span></div>
+                <div class="bar-bg"><div class="${barClass(diskPct)}" style="width:${diskPct}%"></div></div>
               </div>
 
               <div class="footer-info">
@@ -202,8 +322,128 @@
       }
     }
 
+    function buildSparklineSVG(samples, outages) {
+      const w = 320, h = 110, pad = 6;
+      if (!samples || samples.length === 0) {
+        return `<svg class="spark" viewBox="0 0 ${w} ${h}"><text x="50%" y="55%" text-anchor="middle" fill="#8b9bb4" font-size="12">Sin datos históricos todavía</text></svg>`;
+      }
+      const now = Date.now();
+      const start = now - 30 * 86400 * 1000;
+      const span = Math.max(now - start, 1);
+
+      const xFor = (ts) => {
+        const t = new Date(ts).getTime();
+        const ratio = Math.max(0, Math.min(1, (t - start) / span));
+        return pad + ratio * (w - 2 * pad);
+      };
+      const yFor = (pct) => {
+        const clamped = Math.max(0, Math.min(100, pct || 0));
+        return h - pad - (clamped / 100) * (h - 2 * pad);
+      };
+
+      const poly = (key) => samples.map(s => `${xFor(s.ts).toFixed(1)},${yFor(s[key]).toFixed(1)}`).join(' ');
+
+      const outageMarks = (outages || []).map(o => {
+        const x1 = xFor(o.started_at);
+        const x2 = Math.max(x1 + 2, xFor(o.ended_at));
+        return `<rect x="${x1.toFixed(1)}" y="${pad}" width="${(x2 - x1).toFixed(1)}" height="${h - 2 * pad}" fill="rgba(239,68,68,0.28)" />`;
+      }).join('');
+
+      return `
+        <svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+          <line x1="${pad}" y1="${yFor(50)}" x2="${w-pad}" y2="${yFor(50)}" stroke="#263147" stroke-dasharray="3,3" />
+          <line x1="${pad}" y1="${yFor(80)}" x2="${w-pad}" y2="${yFor(80)}" stroke="#263147" stroke-dasharray="3,3" />
+          ${outageMarks}
+          <polyline fill="none" stroke="#3b82f6" stroke-width="1.8" points="${poly('ram_pct')}" />
+          <polyline fill="none" stroke="#f59e0b" stroke-width="1.8" points="${poly('cpu_pct')}" />
+          <polyline fill="none" stroke="#22c55e" stroke-width="1.8" points="${poly('disk_pct')}" />
+        </svg>`;
+    }
+
+    async function loadHistory() {
+      const container = document.getElementById('history-container');
+      try {
+        const res = await fetch('/api/history', { cache: 'no-store' });
+        const list = await res.json();
+        if (!list || list.length === 0) {
+          container.className = '';
+          container.innerHTML = `<div class="empty">No hay historial de los últimos 30 días todavía.</div>`;
+          return;
+        }
+        container.className = 'grid';
+        container.innerHTML = list.map(item => {
+          const outagesCount = (item.outages || []).length;
+          return `
+            <article class="node-card">
+              <div class="node-head">
+                <div class="node-name">${item.name}</div>
+                <span class="subtitle">${outagesCount} parones (30d)</span>
+              </div>
+              <div class="chart-box">${buildSparklineSVG(item.samples, item.outages)}</div>
+            </article>
+          `;
+        }).join('');
+      } catch (e) {
+        container.innerHTML = `<div class="empty">Error cargando histórico.</div>`;
+      }
+    }
+
+    async function adminLogin() {
+      const pw = document.getElementById('admin-password').value;
+      const errEl = document.getElementById('admin-error');
+      errEl.textContent = '';
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw })
+      });
+      if (!res.ok) {
+        errEl.textContent = 'Contraseña incorrecta.';
+        return;
+      }
+      document.getElementById('admin-password').value = '';
+      loadAdminNodes();
+    }
+
+    async function adminLogout() {
+      await fetch('/api/admin/logout', { method: 'POST' });
+      document.getElementById('admin-data-box').classList.add('hidden');
+      document.getElementById('admin-login-box').classList.remove('hidden');
+    }
+
+    async function loadAdminNodes() {
+      const res = await fetch('/api/admin/nodes', { cache: 'no-store' });
+      if (res.status === 401 || res.status === 404) {
+        document.getElementById('admin-data-box').classList.add('hidden');
+        document.getElementById('admin-login-box').classList.remove('hidden');
+        return;
+      }
+      const nodes = await res.json();
+      document.getElementById('admin-login-box').classList.add('hidden');
+      document.getElementById('admin-data-box').classList.remove('hidden');
+      document.getElementById('admin-tbody').innerHTML = nodes.map(n => {
+        const r = n.report || {};
+        return `
+          <tr>
+            <td><strong>${n.name}</strong></td>
+            <td>${r.hostname || '-'}</td>
+            <td>${r.os || '-'} (${r.arch || '-'})</td>
+            <td>v${r.agent_version || '-'}</td>
+            <td>${fmtBytes(r.ram_usable_bytes)} / ${fmtBytes(r.ram_total_bytes)}</td>
+            <td>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)}</td>
+            <td>${(r.cpu_usage_pct || 0).toFixed(1)}% · ${(r.load_avg_1 || 0).toFixed(2)}</td>
+            <td>${fmtUptime(r.uptime_seconds)}</td>
+            <td>${r.auto_reboot_enabled ? 'Sí (sáb)' : 'No'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     loadStatus();
-    setInterval(loadStatus, 30000);
+    setInterval(() => {
+      if (currentTab === 'status') loadStatus();
+      else if (currentTab === 'history') loadHistory();
+    }, 30000);
   </script>
 </body>
 </html>

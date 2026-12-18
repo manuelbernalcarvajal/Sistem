@@ -59,17 +59,23 @@ sudo sistem-panel token delete incus-host-01</code></pre>
 
   <h2>4. Vincular un cliente (Host o VM/Contenedor)</h2>
   <pre><code>sudo sistem-agent link --domain status.tudominio.com --token &lt;TOKEN_GENERADO&gt;
-sistem-agent status</code></pre>
+sistem-agent status
 
-  <h2>5. Bot de Telegram opcional (en el 2º contenedor)</h2>
-  <p>Engancha un bot de Telegram al panel para mantener 1 mensaje vivo editado (<code>editMessageText</code>) y recibir avisos 4 horas antes de cada actualización/reinicio en cualquier chat o grupo que lo inicie:</p>
-  <pre><code># Activar el bot con el token de @BotFather
+# Los reinicios pendientes se aplican solo los sábados de madrugada (aviso desde el lunes).
+# Puedes desactivar el reinicio automático en nodos concretos:
+sudo sistem-agent auto-reboot disable
+sudo sistem-agent auto-reboot enable</code></pre>
+
+  <h2>5. Bot de Telegram y Menú Admin (opcionales en el 2º contenedor)</h2>
+  <p>Engancha un bot de Telegram al panel (<code>editMessageText</code> en vivo, avisos 4h antes y reinicios del sábado) o activa el menú Admin protegido por contraseña para ver los datos técnicos reales:</p>
+  <pre><code># Bot de Telegram
 sudo sistem-panel telegram enable --token &lt;BOT_TOKEN&gt;
-
-# Ver estado y chats/grupos suscritos
 sudo sistem-panel telegram status
+sudo sistem-panel telegram disable
 
-# Desactivar el bot
-sudo sistem-panel telegram disable</code></pre>
+# Menú Administrador (desactivado de fábrica)
+sudo sistem-panel admin enable
+sudo sistem-panel admin status
+sudo sistem-panel admin disable</code></pre>
 </body>
 </html>

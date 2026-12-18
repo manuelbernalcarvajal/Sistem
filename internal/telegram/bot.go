@@ -206,6 +206,13 @@ func (b *Bot) handleUpdate(ctx context.Context, u Update) {
 	} else if u.Message != nil {
 		targetChatID = u.Message.Chat.ID
 		txt := strings.TrimSpace(u.Message.Text)
+		if strings.HasPrefix(txt, "/ayuda") || strings.HasPrefix(txt, "/help") {
+			_, _ = b.client.SendMessage(ctx, targetChatID,
+				"ℹ️ <b>Sistem Bot</b>\n\n"+
+					"• /estado — Muestra el estado en vivo (editado automáticamente sin spam).\n"+
+					"• <b>Coordinación</b>: las actualizaciones se reparten cada 30 min.\n"+
+					"• <b>Reinicios</b>: solo los sábados de madrugada, con aviso desde el lunes y alerta 4h antes.")
+		}
 		if strings.HasPrefix(txt, "/start") || strings.HasPrefix(txt, "/estado") || strings.HasPrefix(txt, "/status") || u.Message.Chat.Type == "private" {
 			sendFresh = true
 		}
@@ -441,6 +448,7 @@ func FormatStatusMessage(nodes []protocol.NodeStatus) string {
 
 	sb.WriteString(fmt.Sprintf("En línea: <b>%d/%d</b> · Pendientes: <b>%d paq.</b>\n\n", onlineCount, len(nodes), pendingTotal))
 
+	var reboots []string
 	for _, n := range nodes {
 		r := n.Report
 		icon := "🟢"
@@ -455,11 +463,28 @@ func FormatStatusMessage(nodes []protocol.NodeStatus) string {
 			ramPct = int(((r.RAMTotalBytes - r.RAMUsableBytes) * 100) / r.RAMTotalBytes)
 		}
 		cpuPct := int(r.CPUUsagePct + 0.5)
+		diskPct := 0
+		if r.DiskTotalBytes > 0 {
+			diskPct = int(((r.DiskTotalBytes - r.DiskUsableBytes) * 100) / r.DiskTotalBytes)
+		}
 
 		sb.WriteString(fmt.Sprintf("%s <b>%s</b> (%s)\n", icon, html.EscapeString(n.Name), stateLabel))
-		sb.WriteString(fmt.Sprintf("   RAM: <b>%s</b> · CPU: <b>%s</b>\n", levelLabel(ramPct, 50, 80), levelLabel(cpuPct, 40, 75)))
-		sb.WriteString(fmt.Sprintf("   Disco usable: %s / %s\n", fmtBytes(r.DiskUsableBytes), fmtBytes(r.DiskTotalBytes)))
+		sb.WriteString(fmt.Sprintf("   RAM: <b>%s</b> · CPU: <b>%s</b> · Disco: <b>%s</b>\n",
+			levelLabel(ramPct, 50, 80), levelLabel(cpuPct, 40, 75), levelLabel(diskPct, 50, 80)))
 		sb.WriteString(fmt.Sprintf("   Próx. act.: %s · %d paq.\n\n", html.EscapeString(formatLocalTime(r.NextUpdateAt, r.Timezone)), r.PendingUpdates))
+
+		if r.RebootRequired && r.RebootScheduledAt != nil {
+			mode := "auto"
+			if !r.AutoRebootEnabled {
+				mode = "manual"
+			}
+			reboots = append(reboots, fmt.Sprintf("• <b>%s</b>: %s (%s)", html.EscapeString(n.Name), html.EscapeString(formatLocalTime(*r.RebootScheduledAt, r.Timezone)), mode))
+		}
+	}
+
+	if len(reboots) > 0 {
+		sb.WriteString("🔄 <b>Reinicios programados (Sábado madrugada)</b>\n")
+		sb.WriteString(strings.Join(reboots, "\n"))
 	}
 
 	return strings.TrimSpace(sb.String())
