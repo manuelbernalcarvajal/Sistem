@@ -286,11 +286,20 @@ func cmdStatus() {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
+	cfg, cfgErr := loadConfig()
+	if cfgErr != nil && os.IsPermission(cfgErr) {
+		fmt.Fprintln(os.Stderr, "Error: permission denied reading agent configuration. Run with sudo: sudo sistem-agent status")
+		os.Exit(1)
+	}
+	if _, stErr := os.Stat(defaultStatePath); stErr != nil && os.IsPermission(stErr) {
+		fmt.Fprintln(os.Stderr, "Error: permission denied reading agent state. Run with sudo: sudo sistem-agent status")
+		os.Exit(1)
+	}
+
 	loc, tzName := updater.DetectTimezone(ctx)
 	m := telemetry.Collect()
 	nextUpd := updater.NextUpdateAt(time.Now(), loc, m.MachineID)
 	st := loadState()
-	cfg, cfgErr := loadConfig()
 
 	fmt.Printf("Version:         %s\n", Version)
 	fmt.Printf("Hostname:        %s (%s)\n", m.Hostname, m.MachineID)
