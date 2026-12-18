@@ -11,7 +11,7 @@ import (
 
 const (
 	HistoryRetention = 30 * 24 * time.Hour
-	SampleInterval   = 15 * time.Minute
+	SampleInterval   = 5 * time.Minute
 )
 
 type HistorySample struct {
