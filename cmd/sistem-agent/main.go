@@ -418,7 +418,7 @@ func runDaemon() {
 						log.Printf("Nightly upgrade failed: %v", upgErr)
 						mu.Lock()
 						st.LastUpdateAt = &now
-						st.LastUpdateStatus = "error: " + upgErr.Error()
+						st.LastUpdateStatus = shortError(upgErr)
 						st.PendingUpdates = pending
 						st.NeedsReboot = needsReb
 						newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
@@ -599,4 +599,15 @@ func saveJSONFile(path string, v any, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+func shortError(err error) string {
+	s := err.Error()
+	if idx := strings.IndexByte(s, '('); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if len(s) > 70 {
+		s = s[:67] + "..."
+	}
+	return "error: " + s
 }

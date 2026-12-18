@@ -6,5 +6,14 @@ chmod 0750 /etc/sistem /var/lib/sistem-agent
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl enable sistem-agent.service || true
-  systemctl restart sistem-agent.service || true
+  if [ -n "$2" ] && systemctl is-active --quiet sistem-agent.service; then
+    # Schedule restart outside apt/dpkg cgroup so self-upgrade doesn't SIGTERM apt-get
+    if command -v systemd-run >/dev/null 2>&1; then
+      systemd-run --no-block --quiet sh -c "sleep 5 && systemctl restart sistem-agent.service" || true
+    else
+      systemctl restart --no-block sistem-agent.service || true
+    fi
+  else
+    systemctl restart sistem-agent.service || true
+  fi
 fi
