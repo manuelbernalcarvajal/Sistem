@@ -31,6 +31,7 @@ const (
 	defaultStatePath         = "/var/lib/sistem-panel/state.json"
 	defaultHistoryPath       = "/var/lib/sistem-panel/history.json"
 	defaultLogsPath          = "/var/lib/sistem-panel/logs.json"
+	defaultVulnsPath         = "/var/lib/sistem-panel/vulns.json"
 	defaultConfigPath        = "/etc/sistem/panel.json"
 	defaultAdminCfgPath      = "/etc/sistem/admin.json"
 	defaultTelegramCfgPath   = "/etc/sistem/telegram.json"
@@ -154,6 +155,9 @@ func cmdToken(args []string) {
 		if ls, err := panel.NewLogStore(defaultLogsPath); err == nil {
 			ls.DeleteNode(deleted.KeyID)
 		}
+		if vs, err := panel.NewVulnScanner(defaultVulnsPath); err == nil {
+			vs.DeleteNode(deleted.KeyID)
+		}
 		fmt.Printf("Deleted token %s (%s). Future requests with this token will be rejected.\n", deleted.KeyID, deleted.Name)
 
 	default:
@@ -182,6 +186,10 @@ func cmdServe(args []string) {
 	logStore, err := panel.NewLogStore(defaultLogsPath)
 	if err != nil {
 		log.Fatalf("Failed to initialize log store: %v", err)
+	}
+	vulnScanner, err := panel.NewVulnScanner(defaultVulnsPath)
+	if err != nil {
+		log.Fatalf("Failed to initialize vuln scanner: %v", err)
 	}
 	coord := panel.NewCoordinator(panel.DefaultCoordEvalDelay)
 
@@ -212,11 +220,11 @@ func cmdServe(args []string) {
 			isAPIHost = strings.HasPrefix(host, "api.")
 		}
 
-		if isAPIHost || r.URL.Path == "/api-v1/report" || r.URL.Path == "/api-v1/schedule" {
-			handleAPI(w, r, store, historyStore, logStore, coord)
+		if isAPIHost || r.URL.Path == "/api-v1/report" || r.URL.Path == "/api-v1/schedule" || r.URL.Path == "/api-v1/inventory" {
+			handleAPI(w, r, store, historyStore, logStore, vulnScanner, coord)
 			return
 		}
-		handleDashboard(w, r, store, historyStore, logStore, indexHTML, appJS, &limiterMu, loginLimiter)
+		handleDashboard(w, r, store, historyStore, logStore, vulnScanner, indexHTML, appJS, &limiterMu, loginLimiter)
 	})
 
 	srv := &http.Server{
@@ -230,6 +238,8 @@ func cmdServe(args []string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	go vulnScanner.Run(ctx)
 
 	if tgCfg, err := telegram.LoadConfig(defaultTelegramCfgPath); err == nil && tgCfg.Enabled && tgCfg.Token != "" {
 		tgClient := telegram.NewClient(tgCfg.Token)
@@ -255,7 +265,7 @@ func cmdServe(args []string) {
 	_ = srv.Shutdown(shutCtx)
 }
 
-func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel.Store) (panel.TokenRecord, []byte, bool) {
+func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel.Store, maxBody int64) (panel.TokenRecord, []byte, bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return panel.TokenRecord{}, nil, false
@@ -281,7 +291,7 @@ func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel
 		return panel.TokenRecord{}, nil, false
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
 	if err != nil {
 		http.Error(w, "failed to read body", http.StatusBadRequest)
 		return panel.TokenRecord{}, nil, false
@@ -301,7 +311,7 @@ func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel
 	return rec, body, true
 }
 
-func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, coord *panel.Coordinator) {
+func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, vulnScanner *panel.VulnScanner, coord *panel.Coordinator) {
 	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -310,7 +320,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 
 	switch r.URL.Path {
 	case "/api-v1/report", "/v1/report":
-		rec, body, ok := authenticateAPIRequest(w, r, store)
+		rec, body, ok := authenticateAPIRequest(w, r, store, 64*1024)
 		if !ok {
 			return
 		}
@@ -321,7 +331,6 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 		}
 
 		now := time.Now().UTC()
-		// Check if there was a silent outage (>2 min gap) before updating state
 		if nodes, err := store.ListNodes(now); err == nil {
 			for _, existing := range nodes {
 				if existing.KeyID == rec.KeyID && now.Sub(existing.LastSeenAt) > 2*time.Minute {
@@ -349,10 +358,28 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(protocol.ReportResponse{
+			Status:         "ok",
+			UrgentPackages: vulnScanner.UrgentPackagesFor(rec.KeyID),
+		})
+
+	case "/api-v1/inventory":
+		rec, body, ok := authenticateAPIRequest(w, r, store, 256*1024)
+		if !ok {
+			return
+		}
+		var inv protocol.InventoryReport
+		if err := json.Unmarshal(body, &inv); err != nil {
+			http.Error(w, "invalid JSON payload", http.StatusBadRequest)
+			return
+		}
+		vulnScanner.UpdateInventory(rec.KeyID, rec.Name, inv)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 
 	case "/api-v1/schedule":
-		rec, body, ok := authenticateAPIRequest(w, r, store)
+		rec, body, ok := authenticateAPIRequest(w, r, store, 64*1024)
 		if !ok {
 			return
 		}
@@ -370,7 +397,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 	}
 }
 
-func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, indexHTML, appJS []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
+func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, vulnScanner *panel.VulnScanner, indexHTML, appJS []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -578,6 +605,23 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(logStore.List(time.Now().UTC()))
+
+	case "/api/admin/vulns":
+		if !adminEnabled {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !panel.IsAdminAuthenticated(r, adminCfg, time.Now().UTC()) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(vulnScanner.ListFindings())
 
 	case "/healthz":
 		w.WriteHeader(http.StatusOK)

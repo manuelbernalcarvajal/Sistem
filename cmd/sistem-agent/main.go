@@ -254,7 +254,7 @@ func cmdLink(args []string) {
 
 	report := buildReport(metrics, tzName, loc, nextUpd, st, !cfg.DisableAutoReboot, false, nil)
 	fmt.Printf("Verifying HTTPS connection to https://%s/api-v1/report ...\n", cfg.APIDomain)
-	if err := sendReport(ctx, cfg, report); err != nil {
+	if _, err := sendReport(ctx, cfg, report); err != nil {
 		fmt.Fprintf(os.Stderr, "Verification failed: %v\n", err)
 		os.Exit(1)
 	}
@@ -371,6 +371,7 @@ func runDaemon() {
 	var mu sync.Mutex
 	st := loadState()
 	pendingBuf := NewPendingBuffer(defaultPendingPath)
+	invSyncer := NewInventorySyncer()
 	var updating bool
 	var retryDeadline time.Time
 	var retryAttempt int
@@ -478,7 +479,8 @@ func runDaemon() {
 
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		if err := sendReport(rctx, cfg, report); err != nil {
+		respBody, err := sendReport(rctx, cfg, report)
+		if err != nil {
 			log.Printf("Telemetry send error: %v", err)
 			ramPct, cpuPct, diskPct := computeMetricPercentages(metrics)
 			pendingBuf.AddSample(now, ramPct, cpuPct, diskPct)
@@ -488,12 +490,28 @@ func runDaemon() {
 		pendingBuf.AckBatch(len(batchSamples))
 		logCollector.AckBatch(len(batchLogs))
 
+		var repResp protocol.ReportResponse
+		if json.Unmarshal(respBody, &repResp) == nil && len(repResp.UrgentPackages) > 0 {
+			invSyncer.HandleUrgent(ctx, repResp.UrgentPackages, func(upgraded []string) {
+				mu.Lock()
+				t := time.Now().UTC()
+				st.LastUpdateAt = &t
+				st.LastUpdateStatus = "ok (urgente: " + strings.Join(upgraded, ", ") + ")"
+				_ = saveJSONFile(defaultStatePath, st, 0644)
+				mu.Unlock()
+				invSyncer.SyncIfChanged(ctx, cfg)
+			})
+		}
+
 		mu.Lock()
 		st.LastReportSentAt = &now
 		_ = saveJSONFile(defaultStatePath, st, 0644)
 		mu.Unlock()
 	}
 
+	if cfg, err := loadConfig(); err == nil && cfg.Token != "" {
+		go invSyncer.SyncIfChanged(ctx, cfg)
+	}
 	go sendIfLinked()
 
 	for {
@@ -508,6 +526,9 @@ func runDaemon() {
 			loc = newLoc
 			tzName = newTZ
 			mu.Unlock()
+			if cfg, err := loadConfig(); err == nil && cfg.Token != "" {
+				go invSyncer.SyncIfChanged(ctx, cfg)
+			}
 
 		case <-checkTicker.C:
 			if cfg, err := loadConfig(); err == nil && cfg.IncusHost {
@@ -747,9 +768,8 @@ func signedPost(ctx context.Context, cfg AgentConfig, path string, payload any, 
 	return respBody, nil
 }
 
-func sendReport(ctx context.Context, cfg AgentConfig, report protocol.TelemetryReport) error {
-	_, err := signedPost(ctx, cfg, "/api-v1/report", report, 12*time.Second)
-	return err
+func sendReport(ctx context.Context, cfg AgentConfig, report protocol.TelemetryReport) ([]byte, error) {
+	return signedPost(ctx, cfg, "/api-v1/report", report, 12*time.Second)
 }
 
 func coordinateSchedule(ctx context.Context, cfg AgentConfig, proposed time.Time, tzName string) (time.Time, bool) {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -290,4 +291,63 @@ func RunUnattendedUpgrade(ctx context.Context, isSaturday bool, autoReboot bool,
 		_ = os.Remove("/run/sistem-agent-reboot.lock")
 	}
 	return false, nil
+}
+
+var validUrgentPkgRe = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
+
+// ApplyUrgentPackages validates package names, verifies an APT upgrade candidate
+// exists (without triggering a reboot), and upgrades them immediately.
+func ApplyUrgentPackages(ctx context.Context, pkgs []string) (upgraded []string, err error) {
+	if len(pkgs) == 0 {
+		return nil, nil
+	}
+	env := append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	repairPackageState(ctx, env)
+	if err := aptUpdateWithRetry(ctx, env); err != nil {
+		return nil, err
+	}
+
+	var toInstall []string
+	for _, p := range pkgs {
+		if len(toInstall) >= 10 {
+			break
+		}
+		if !validUrgentPkgRe.MatchString(p) {
+			continue
+		}
+		out, simErr := runCmdWithEnv(ctx, env, "apt-get", "-s", "-o", "Debug::NoLocking=true", "install", "--only-upgrade", p)
+		if simErr != nil {
+			continue
+		}
+		hasCandidate := false
+		needsReboot := false
+		for _, line := range bytes.Split(out, []byte("\n")) {
+			if bytes.HasPrefix(line, []byte("Inst ")) {
+				hasCandidate = true
+				if isRebootPackage(string(line)) {
+					needsReboot = true
+				}
+			}
+		}
+		if hasCandidate && !needsReboot {
+			toInstall = append(toInstall, p)
+		}
+	}
+
+	if len(toInstall) == 0 {
+		return nil, nil
+	}
+
+	args := []string{
+		"-y",
+		"-o", "DPkg::Lock::Timeout=120",
+		"-o", "Dpkg::Options::=--force-confdef",
+		"-o", "Dpkg::Options::=--force-confold",
+		"install", "--only-upgrade",
+	}
+	args = append(args, toInstall...)
+	if out, err := runCmdWithEnv(ctx, env, "apt-get", args...); err != nil {
+		return nil, fmt.Errorf("urgent upgrade failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return toInstall, nil
 }

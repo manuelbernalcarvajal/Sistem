@@ -255,6 +255,29 @@
 
           <div class="logs-box">
             <div class="toolbar">
+              <h3>Vulnerabilidades detectadas (OSV / CISA KEV)</h3>
+              <span class="subtitle" id="admin-vulns-count">-</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nodo</th>
+                    <th>Paquete</th>
+                    <th>Versión</th>
+                    <th>ID / CVE</th>
+                    <th>Severidad</th>
+                    <th>CISA KEV</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-vulns-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="logs-box">
+            <div class="toolbar">
               <h3>Logs recientes (últimas 24h)</h3>
               <div class="btn-group">
                 <select id="log-filter-node"><option value="">Todos los nodos</option></select>

@@ -12,6 +12,7 @@ function switchTab(tab) {
   if (tab === 'history') loadHistory();
   if (tab === 'admin') {
     loadAdminNodes();
+    loadAdminVulns();
     loadAdminLogs();
   }
 }
@@ -273,6 +274,7 @@ async function adminLogin() {
   }
   document.getElementById('admin-password').value = '';
   loadAdminNodes();
+  loadAdminVulns();
   loadAdminLogs();
 }
 
@@ -358,6 +360,32 @@ function renderAdminLogs() {
   }).join('');
 }
 
+async function loadAdminVulns() {
+  const res = await fetch('/api/admin/vulns', { cache: 'no-store' });
+  if (!res.ok) return;
+  const vulns = (await res.json()) || [];
+  document.getElementById('admin-vulns-count').textContent = `${vulns.length} hallazgos`;
+  const tbody = document.getElementById('admin-vulns-tbody');
+  if (vulns.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="subtitle">Sin vulnerabilidades activas detectadas.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = vulns.slice(0, 100).map(v => {
+    const sevCls = v.severity === 'CRITICAL' || v.severity === 'HIGH' ? 'badge-err' : (v.severity === 'MEDIUM' ? 'badge-upd' : 'badge-info');
+    return `
+      <tr>
+        <td><strong>${escHTML(v.node)}</strong></td>
+        <td><code>${escHTML(v.package)}</code></td>
+        <td>${escHTML(v.version)}</td>
+        <td>${escHTML(v.vuln_id)}</td>
+        <td><span class="badge ${sevCls}">${escHTML(v.severity)}</span></td>
+        <td>${v.in_cisa_kev ? '<span class="badge badge-err">SÍ (KEV)</span>' : 'No'}</td>
+        <td>${v.urgent ? 'Parcheo urgente' : 'Turno nocturno'}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
 async function loadAdminLogs() {
   const res = await fetch('/api/admin/logs', { cache: 'no-store' });
   if (!res.ok) return;
@@ -399,6 +427,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-admin-logout').addEventListener('click', adminLogout);
   document.getElementById('btn-admin-refresh').addEventListener('click', () => {
     loadAdminNodes();
+    loadAdminVulns();
     loadAdminLogs();
   });
   document.getElementById('log-filter-node').addEventListener('change', renderAdminLogs);
@@ -416,6 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
     else if (currentTab === 'history') loadHistory();
     else if (currentTab === 'admin') {
       loadAdminNodes();
+      loadAdminVulns();
       loadAdminLogs();
     }
   }, 15000);

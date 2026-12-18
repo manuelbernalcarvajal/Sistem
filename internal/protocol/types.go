@@ -77,3 +77,20 @@ type ScheduleResponse struct {
 	AssignedAt time.Time `json:"assigned_at"`
 	Reason     string    `json:"reason,omitempty"`
 }
+
+type PackageItem struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type InventoryReport struct {
+	DistroID  string        `json:"distro_id"`
+	VersionID string        `json:"version_id"`
+	Hash      string        `json:"hash"`
+	Packages  []PackageItem `json:"packages"`
+}
+
+type ReportResponse struct {
+	Status         string   `json:"status"`
+	UrgentPackages []string `json:"urgent_packages,omitempty"`
+}
