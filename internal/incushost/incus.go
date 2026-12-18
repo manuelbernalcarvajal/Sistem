@@ -94,6 +94,7 @@ func Enable(ctx context.Context) error {
 	if err := ApplyFirewall(ctx); err != nil {
 		return err
 	}
+	_ = EnsureForwardingAllowed(ctx)
 	return EnsureRunning(ctx)
 }
 
@@ -349,4 +350,150 @@ func StatusSummary(ctx context.Context) string {
 	sb.WriteString(fmt.Sprintf("Incus Web UI:    %s\n", addr))
 	sb.WriteString(fmt.Sprintf("Host Firewall:   %s\n", fw))
 	return sb.String()
+}
+
+// ParseManagedBridges parses `incus network list --format=csv` and returns
+// active managed bridges (USED BY > 0 or incusbr0), ignoring unused bridges.
+func ParseManagedBridges(csvOut string) []string {
+	var bridges []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(strings.TrimSpace(csvOut), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		cols := strings.Split(line, ",")
+		if len(cols) < 8 {
+			continue
+		}
+		name := strings.TrimSpace(cols[0])
+		netType := strings.TrimSpace(cols[1])
+		managed := strings.TrimSpace(cols[2])
+		usedBy := strings.TrimSpace(cols[6])
+		state := strings.TrimSpace(cols[7])
+
+		if netType != "bridge" || !strings.EqualFold(managed, "YES") || !strings.EqualFold(state, "CREATED") {
+			continue
+		}
+		if usedBy == "0" && name != "incusbr0" {
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			bridges = append(bridges, name)
+		}
+	}
+	if len(bridges) == 0 {
+		return []string{"incusbr0"}
+	}
+	return bridges
+}
+
+func ActiveManagedBridges(ctx context.Context) []string {
+	out, err := runCmd(ctx, nil, "incus", "network", "list", "--format=csv")
+	if err != nil {
+		return []string{"incusbr0"}
+	}
+	return ParseManagedBridges(out)
+}
+
+// ForwardNeedsFix inspects `iptables -S FORWARD` output and determines whether
+// `-i <iface> -j ACCEPT` or `-o <iface> -j ACCEPT` is missing or placed after
+// a blocking REJECT/DROP rule (or when policy is DROP).
+func ForwardNeedsFix(rulesOutput, iface string) (needIn bool, needOut bool, reason string) {
+	lines := strings.Split(strings.TrimSpace(rulesOutput), "\n")
+	policyDrop := false
+	blockIdx := -1
+	inIdx := -1
+	outIdx := -1
+
+	inToken := "-i " + iface + " "
+	outToken := "-o " + iface + " "
+
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "-P FORWARD DROP" {
+			policyDrop = true
+			continue
+		}
+		if !strings.HasPrefix(line, "-A FORWARD ") {
+			continue
+		}
+		if strings.HasSuffix(line, " -j ACCEPT") {
+			if strings.Contains(line, inToken) && inIdx == -1 {
+				inIdx = i
+			}
+			if strings.Contains(line, outToken) && outIdx == -1 {
+				outIdx = i
+			}
+			continue
+		}
+		// Catch-all REJECT or DROP rule (not scoped to a specific interface)
+		if (strings.Contains(line, " -j REJECT") || strings.Contains(line, " -j DROP")) &&
+			!strings.Contains(line, " -i ") && !strings.Contains(line, " -o ") && blockIdx == -1 {
+			blockIdx = i
+		}
+	}
+
+	if !policyDrop && blockIdx == -1 {
+		return false, false, ""
+	}
+
+	if blockIdx != -1 {
+		needIn = inIdx == -1 || inIdx > blockIdx
+		needOut = outIdx == -1 || outIdx > blockIdx
+		if needIn || needOut {
+			return needIn, needOut, "blocking REJECT/DROP rule detected before bridge rule"
+		}
+		return false, false, ""
+	}
+
+	needIn = inIdx == -1
+	needOut = outIdx == -1
+	if needIn || needOut {
+		return needIn, needOut, "FORWARD policy DROP without bridge ACCEPT rule"
+	}
+	return false, false, ""
+}
+
+// EnsureForwardingAllowed checks iptables and ip6tables FORWARD chains and,
+// only if a blocking REJECT/DROP or DROP policy is present, inserts ACCEPT
+// rules for active Incus bridges at position 1 (-i first, -o second).
+func EnsureForwardingAllowed(ctx context.Context) []string {
+	bridges := ActiveManagedBridges(ctx)
+	var actions []string
+
+	for _, tool := range []string{"iptables", "ip6tables"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			continue
+		}
+		out, err := runCmd(ctx, nil, tool, "-S", "FORWARD")
+		if err != nil {
+			continue
+		}
+		for _, iface := range bridges {
+			needIn, needOut, reason := ForwardNeedsFix(out, iface)
+			if !needIn && !needOut {
+				continue
+			}
+			// Insert -o first at pos 1, then -i at pos 1 so final order is: -i (1), -o (2)
+			if needOut {
+				if _, err := runCmd(ctx, nil, tool, "-C", "FORWARD", "-o", iface, "-j", "ACCEPT"); err == nil {
+					_, _ = runCmd(ctx, nil, tool, "-D", "FORWARD", "-o", iface, "-j", "ACCEPT")
+				}
+				if _, err := runCmd(ctx, nil, tool, "-I", "FORWARD", "1", "-o", iface, "-j", "ACCEPT"); err == nil {
+					actions = append(actions, fmt.Sprintf("%s FORWARD (-o %s) repaired: %s", tool, iface, reason))
+				}
+			}
+			if needIn {
+				if _, err := runCmd(ctx, nil, tool, "-C", "FORWARD", "-i", iface, "-j", "ACCEPT"); err == nil {
+					_, _ = runCmd(ctx, nil, tool, "-D", "FORWARD", "-i", iface, "-j", "ACCEPT")
+				}
+				if _, err := runCmd(ctx, nil, tool, "-I", "FORWARD", "1", "-i", iface, "-j", "ACCEPT"); err == nil {
+					actions = append(actions, fmt.Sprintf("%s FORWARD (-i %s) repaired: %s", tool, iface, reason))
+				}
+			}
+		}
+	}
+	return actions
 }

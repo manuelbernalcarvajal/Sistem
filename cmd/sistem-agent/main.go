@@ -172,6 +172,19 @@ func cmdIncusHost(args []string) {
 		}
 		fmt.Print(incushost.StatusSummary(ctx))
 
+	case "repair":
+		if err := incushost.ApplyFirewall(ctx); err != nil {
+			log.Printf("Firewall warning: %v", err)
+		}
+		actions := incushost.EnsureForwardingAllowed(ctx)
+		if len(actions) == 0 {
+			fmt.Println("Incus FORWARD rules OK (no blocking REJECT/DROP rules found).")
+		} else {
+			for _, a := range actions {
+				fmt.Println(a)
+			}
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n", args[0])
 		os.Exit(1)
@@ -363,6 +376,9 @@ func runDaemon() {
 				_ = saveJSONFile(defaultStatePath, st, 0644)
 				mu.Unlock()
 			}
+			for _, act := range incushost.EnsureForwardingAllowed(ictx) {
+				log.Printf("WARN: %s", act)
+			}
 		}()
 	}
 
@@ -468,6 +484,9 @@ func runDaemon() {
 		case <-checkTicker.C:
 			if cfg, err := loadConfig(); err == nil && cfg.IncusHost {
 				_ = incushost.EnsureRunning(ctx)
+				for _, act := range incushost.EnsureForwardingAllowed(ctx) {
+					log.Printf("WARN: %s", act)
+				}
 			}
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 			count, needsReb, err := updater.CheckPendingDetails(cctx)
