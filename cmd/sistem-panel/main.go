@@ -398,6 +398,7 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 			RebootRequired    bool       `json:"reboot_required,omitempty"`
 			RebootScheduledAt *time.Time `json:"reboot_scheduled_at,omitempty"`
 			AutoRebootEnabled bool       `json:"auto_reboot_enabled"`
+			Updating          bool       `json:"updating,omitempty"`
 		}
 		public := make([]publicNodeStatus, 0, len(nodes))
 		for _, n := range nodes {
@@ -420,6 +421,7 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 				RebootRequired:    r.RebootRequired,
 				RebootScheduledAt: r.RebootScheduledAt,
 				AutoRebootEnabled: r.AutoRebootEnabled,
+				Updating:          r.Updating,
 			})
 		}
 		resp := struct {

@@ -224,7 +224,7 @@ func cmdLink(args []string) {
 	nextUpd := updater.NextUpdateAt(time.Now(), loc, metrics.MachineID)
 	st := loadState()
 
-	report := buildReport(metrics, tzName, loc, nextUpd, st, !cfg.DisableAutoReboot, nil)
+	report := buildReport(metrics, tzName, loc, nextUpd, st, !cfg.DisableAutoReboot, false, nil)
 	fmt.Printf("Verifying HTTPS connection to https://%s/api-v1/report ...\n", cfg.APIDomain)
 	if err := sendReport(ctx, cfg, report); err != nil {
 		fmt.Fprintf(os.Stderr, "Verification failed: %v\n", err)
@@ -340,6 +340,9 @@ func runDaemon() {
 
 	var mu sync.Mutex
 	st := loadState()
+	var updating bool
+	var retryDeadline time.Time
+	var retryAttempt int
 
 	// If Incus host mode is enabled, ensure Incus is running and resume instances after a reboot
 	if cfg, err := loadConfig(); err == nil && cfg.IncusHost {
@@ -422,6 +425,7 @@ func runDaemon() {
 		curTZ := tzName
 		curLoc := loc
 		curNext := nextUpdate
+		curUpdating := updating
 		var outage *protocol.OutageEvent
 		if curState.LastReportSentAt != nil && now.Sub(*curState.LastReportSentAt) > 2*time.Minute {
 			outage = &protocol.OutageEvent{
@@ -432,7 +436,7 @@ func runDaemon() {
 		}
 		mu.Unlock()
 
-		report := buildReport(metrics, curTZ, curLoc, curNext, curState, !cfg.DisableAutoReboot, outage)
+		report := buildReport(metrics, curTZ, curLoc, curNext, curState, !cfg.DisableAutoReboot, curUpdating, outage)
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		if err := sendReport(rctx, cfg, report); err != nil {
@@ -490,19 +494,39 @@ func runDaemon() {
 			if due {
 				log.Println("Nighttime update window reached; checking and applying updates...")
 				cfg, _ := loadConfig()
+				mu.Lock()
+				if retryDeadline.IsZero() {
+					retryDeadline = time.Now().Add(20 * time.Minute)
+					retryAttempt = 0
+				}
+				updating = true
+				mu.Unlock()
+				go sendIfLinked()
+
 				uctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 				isSat := updater.IsSaturdayNight(time.Now(), curLoc)
 				pending, needsReb, chkErr := updater.CheckPendingDetails(uctx)
 				now := time.Now().UTC()
 
 				var newNext time.Time
+				needCoord := false
 				if chkErr != nil {
 					log.Printf("Nightly check failed: %v", chkErr)
 					mu.Lock()
 					st.LastUpdateAt = &now
-					st.LastUpdateStatus = "check_error: " + chkErr.Error()
-					newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
-					nextUpdate = newNext
+					if time.Now().Add(5 * time.Minute).Before(retryDeadline) {
+						retryAttempt++
+						nextUpdate = time.Now().Add(5 * time.Minute)
+						st.LastUpdateStatus = fmt.Sprintf("reintentando en 5m (intento %d)", retryAttempt)
+					} else {
+						updating = false
+						retryDeadline = time.Time{}
+						retryAttempt = 0
+						st.LastUpdateStatus = shortError(chkErr)
+						newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
+						nextUpdate = newNext
+						needCoord = true
+					}
 					_ = saveJSONFile(defaultStatePath, st, 0644)
 					mu.Unlock()
 				} else if pending > 0 || (isSat && updater.RebootRequiredNow()) {
@@ -527,40 +551,58 @@ func runDaemon() {
 						log.Printf("Nightly upgrade failed: %v", upgErr)
 						mu.Lock()
 						st.LastUpdateAt = &now
-						st.LastUpdateStatus = shortError(upgErr)
 						st.PendingUpdates = pending
 						st.NeedsReboot = needsReb
-						newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
-						nextUpdate = newNext
+						if time.Now().Add(5 * time.Minute).Before(retryDeadline) {
+							retryAttempt++
+							nextUpdate = time.Now().Add(5 * time.Minute)
+							st.LastUpdateStatus = fmt.Sprintf("reintentando en 5m (intento %d)", retryAttempt)
+						} else {
+							updating = false
+							retryDeadline = time.Time{}
+							retryAttempt = 0
+							st.LastUpdateStatus = shortError(upgErr)
+							newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
+							nextUpdate = newNext
+							needCoord = true
+						}
 						_ = saveJSONFile(defaultStatePath, st, 0644)
 						mu.Unlock()
 					} else {
 						log.Printf("Nightly upgrade succeeded (pending before=%d, remaining=%d, rebooted=%v)", pending, remCount, rebooted)
 						mu.Lock()
+						updating = false
+						retryDeadline = time.Time{}
+						retryAttempt = 0
 						st.LastUpdateAt = &now
 						st.LastUpdateStatus = fmt.Sprintf("ok (%d paq.)", pending)
 						st.PendingUpdates = remCount
 						st.NeedsReboot = remReb
 						newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
 						nextUpdate = newNext
+						needCoord = true
 						_ = saveJSONFile(defaultStatePath, st, 0644)
 						mu.Unlock()
 					}
 				} else {
 					log.Println("Nightly check: no pending updates.")
 					mu.Lock()
+					updating = false
+					retryDeadline = time.Time{}
+					retryAttempt = 0
 					st.LastUpdateAt = &now
 					st.LastUpdateStatus = "up_to_date"
 					st.PendingUpdates = 0
 					st.NeedsReboot = updater.RebootRequiredNow()
 					newNext = updater.NextUpdateAt(time.Now().Add(time.Minute), curLoc, telemetry.Collect().MachineID)
 					nextUpdate = newNext
+					needCoord = true
 					_ = saveJSONFile(defaultStatePath, st, 0644)
 					mu.Unlock()
 				}
 				cancel()
 
-				if cfg.Token != "" {
+				if needCoord && cfg.Token != "" {
 					go func(proposed time.Time) {
 						sctx, scancel := context.WithTimeout(ctx, 20*time.Second)
 						defer scancel()
@@ -578,7 +620,7 @@ func runDaemon() {
 	}
 }
 
-func buildReport(m telemetry.SystemMetrics, tzName string, loc *time.Location, nextUpdate time.Time, st AgentState, autoReboot bool, outage *protocol.OutageEvent) protocol.TelemetryReport {
+func buildReport(m telemetry.SystemMetrics, tzName string, loc *time.Location, nextUpdate time.Time, st AgentState, autoReboot bool, updating bool, outage *protocol.OutageEvent) protocol.TelemetryReport {
 	rebootReq := st.NeedsReboot || updater.RebootRequiredNow()
 	var rebootAt *time.Time
 	if rebootReq {
@@ -609,6 +651,7 @@ func buildReport(m telemetry.SystemMetrics, tzName string, loc *time.Location, n
 		RebootRequired:    rebootReq,
 		RebootScheduledAt: rebootAt,
 		AutoRebootEnabled: autoReboot,
+		Updating:          updating,
 		Outage:            outage,
 	}
 }

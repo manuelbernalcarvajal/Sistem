@@ -2,12 +2,14 @@
 Description=Sistem Agent — Unattended Nighttime Updater & Telemetry
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/sistem-agent daemon
 Restart=always
-RestartSec=10
+RestartSec=5
+OOMScoreAdjust=-500
 StandardOutput=journal
 StandardError=journal
 

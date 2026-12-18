@@ -456,6 +456,9 @@ func FormatStatusMessage(nodes []protocol.NodeStatus) string {
 		if !n.Online {
 			icon = "🔴"
 			stateLabel = "Offline"
+		} else if r.Updating {
+			icon = "🔄"
+			stateLabel = "Actualización en proceso"
 		}
 
 		ramPct := 0

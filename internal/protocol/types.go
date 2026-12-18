@@ -34,6 +34,7 @@ type TelemetryReport struct {
 	RebootRequired    bool         `json:"reboot_required,omitempty"`
 	RebootScheduledAt *time.Time   `json:"reboot_scheduled_at,omitempty"`
 	AutoRebootEnabled bool         `json:"auto_reboot_enabled"`
+	Updating          bool         `json:"updating,omitempty"`
 	Outage            *OutageEvent `json:"outage,omitempty"`
 }
 
