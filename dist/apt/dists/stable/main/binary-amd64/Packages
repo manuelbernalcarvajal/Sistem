@@ -1,30 +1,30 @@
 Package: sistem-agent
 Architecture: amd64
-Version: 0.1.27
+Version: 0.1.28
 Priority: optional
 Section: admin
 Maintainer: Manuel Bernal Carvajal <manuel@codigosmonarquicos.dev>
 Depends: apt, ca-certificates
-Filename: pool/main/s/sistem-agent/sistem-agent_0.1.27_amd64.deb
-Size: 2366786
-MD5sum: fb3966296238308ef16635f4ddc632be
-SHA1: b0c56e54665190a2777cf9b5daa44cf5b0ffd901
-SHA256: 858f5bda0618d861e5a9d5386e5d8fbd87152bcfb43aebff9a5de9635e2b028c
-SHA512: 69b3a8f228903f93d5dc014ca67d6d3060a3a093ab5f0da4f2d1e8c510516a16ddd7c71700b35b11d8247124ce398a430f7e19966f17a09c2d903d07c35a2d8a
+Filename: pool/main/s/sistem-agent/sistem-agent_0.1.28_amd64.deb
+Size: 2366924
+MD5sum: 629ecb2a04a45bc76c47b94c1b194a4e
+SHA1: 129c90cc4b73455f85cbb32d303f45d354e9da7e
+SHA256: a7564b6a765e0d9d12f75fbd053eb5c943e732921018d376f06f40b3ab8d25c9
+SHA512: ae3250fff75c277d29e7439cf69c7af1c99f2a2ca9bd6170e01771a558b9cd729bac12e84aa7273f325b59a9ad982c69ae74e9875e8a0580e36132223fd56ecb
 Description: Unattended nighttime APT updater and signed telemetry client for Incus hosts and containers
 
 Package: sistem-panel
 Architecture: amd64
-Version: 0.1.27
+Version: 0.1.28
 Priority: optional
 Section: admin
 Maintainer: Manuel Bernal Carvajal <manuel@codigosmonarquicos.dev>
 Depends: ca-certificates
-Filename: pool/main/s/sistem-panel/sistem-panel_0.1.27_amd64.deb
-Size: 2551884
-MD5sum: 1cc5ecde46c4e694877742c88f31f242
-SHA1: c915895e21f6485d889570907c707bd3f849e620
-SHA256: c5c6271a0dd08dd210eb63784e4a03efa161e847cb319179a163e7177a6bf07b
-SHA512: c8db6f0c34d8b9b9d84324bd411702ce566840f4bf5e57e649dfbad3fa64f23cb4890b37e3617588e708698c4e0c8289ba556f6bb5c3e9cbe967ca68cc689e53
+Filename: pool/main/s/sistem-panel/sistem-panel_0.1.28_amd64.deb
+Size: 2555242
+MD5sum: 24c1622531a1e6abb76da5a0b83e5879
+SHA1: b2c6d0f099d7db4d003ba9e4af8525d06abf11a6
+SHA256: c1be33f0ab3e9d66346668838ba820a8a2c910d7bbd9495f99dd4abff6467451
+SHA512: 0f06350f0e4aa2cae5ada0f5feeb43bc0cd48274d1c9a80396a8a32e4ba7dd70ba9d29ee08a5568ea0dbd41aeb6c727facba733c640e999419398ae16c94a70f
 Description: Status dashboard and signed telemetry receiver for Sistem nodes
 
