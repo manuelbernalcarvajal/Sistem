@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/manuelbernalcarvajal/Sistem/internal/protocol"
 )
 
 func TestHistoryStoreAndOutage(t *testing.T) {
@@ -51,5 +53,36 @@ func TestCoordinatorSpacingAndOverflow(t *testing.T) {
 	r6 := coord.Evaluate(context.Background(), "n6", prop, "Europe/Madrid")
 	if !r6.Approved || r6.AssignedAt.Hour() != 2 || r6.AssignedAt.Minute() != 0 {
 		t.Fatalf("expected 6th node to balance into 02:00, got %+v", r6)
+	}
+}
+
+func TestAddBufferedSamplesAndLogStore(t *testing.T) {
+	dir := t.TempDir()
+	hs, err := NewHistoryStore(filepath.Join(dir, "history.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	hs.AddBufferedSamples("k1", "node-1", []protocol.BufferedSample{
+		{Timestamp: now.Add(-20 * time.Minute), RAMPct: 20, CPUPct: 10, DiskPct: 30},
+		{Timestamp: now.Add(-19 * time.Minute), RAMPct: 21, CPUPct: 11, DiskPct: 30}, // deduplicated (<5m)
+		{Timestamp: now.Add(-10 * time.Minute), RAMPct: 25, CPUPct: 15, DiskPct: 31},
+	}, now)
+	list := hs.ListHistory(now)
+	if len(list) != 1 || len(list[0].Samples) != 2 {
+		t.Fatalf("expected 2 deduplicated samples, got %+v", list)
+	}
+
+	ls, err := NewLogStore(filepath.Join(dir, "logs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls.Append("k1", "node-1", []protocol.LogEntry{
+		{Timestamp: now.Add(-25 * time.Hour), Source: "agent", Level: "INFO", Message: "too old"},
+		{Timestamp: now.Add(-1 * time.Hour), Source: "agent", Level: "ERROR", Message: "recent error"},
+	}, now)
+	logs := ls.List(now)
+	if len(logs) != 1 || logs[0].Message != "recent error" || logs[0].Level != "ERROR" {
+		t.Fatalf("unexpected logs: %+v", logs)
 	}
 }

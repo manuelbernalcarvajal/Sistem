@@ -30,6 +30,7 @@ var Version = "0.1.0-dev"
 const (
 	defaultStatePath         = "/var/lib/sistem-panel/state.json"
 	defaultHistoryPath       = "/var/lib/sistem-panel/history.json"
+	defaultLogsPath          = "/var/lib/sistem-panel/logs.json"
 	defaultConfigPath        = "/etc/sistem/panel.json"
 	defaultAdminCfgPath      = "/etc/sistem/admin.json"
 	defaultTelegramCfgPath   = "/etc/sistem/telegram.json"
@@ -150,6 +151,9 @@ func cmdToken(args []string) {
 		if hs, err := panel.NewHistoryStore(defaultHistoryPath); err == nil {
 			hs.DeleteNode(deleted.KeyID)
 		}
+		if ls, err := panel.NewLogStore(defaultLogsPath); err == nil {
+			ls.DeleteNode(deleted.KeyID)
+		}
 		fmt.Printf("Deleted token %s (%s). Future requests with this token will be rejected.\n", deleted.KeyID, deleted.Name)
 
 	default:
@@ -174,6 +178,10 @@ func cmdServe(args []string) {
 	historyStore, err := panel.NewHistoryStore(defaultHistoryPath)
 	if err != nil {
 		log.Fatalf("Failed to initialize history store: %v", err)
+	}
+	logStore, err := panel.NewLogStore(defaultLogsPath)
+	if err != nil {
+		log.Fatalf("Failed to initialize log store: %v", err)
 	}
 	coord := panel.NewCoordinator(panel.DefaultCoordEvalDelay)
 
@@ -205,10 +213,10 @@ func cmdServe(args []string) {
 		}
 
 		if isAPIHost || r.URL.Path == "/api-v1/report" || r.URL.Path == "/api-v1/schedule" {
-			handleAPI(w, r, store, historyStore, coord)
+			handleAPI(w, r, store, historyStore, logStore, coord)
 			return
 		}
-		handleDashboard(w, r, store, historyStore, indexHTML, appJS, &limiterMu, loginLimiter)
+		handleDashboard(w, r, store, historyStore, logStore, indexHTML, appJS, &limiterMu, loginLimiter)
 	})
 
 	srv := &http.Server{
@@ -293,7 +301,7 @@ func authenticateAPIRequest(w http.ResponseWriter, r *http.Request, store *panel
 	return rec, body, true
 }
 
-func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, coord *panel.Coordinator) {
+func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, coord *panel.Coordinator) {
 	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -327,10 +335,16 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 			return
 		}
 
+		if len(report.BufferedSamples) > 0 {
+			historyStore.AddBufferedSamples(rec.KeyID, rec.Name, report.BufferedSamples, now)
+		}
 		ramPct, cpuPct, diskPct := computePercentages(report)
 		historyStore.RecordSample(rec.KeyID, rec.Name, ramPct, cpuPct, diskPct, now)
 		if report.Outage != nil {
 			historyStore.RecordOutage(rec.KeyID, rec.Name, report.Outage.StartedAt, report.Outage.EndedAt, now)
+		}
+		if len(report.Logs) > 0 {
+			logStore.Append(rec.KeyID, rec.Name, report.Logs, now)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -356,7 +370,7 @@ func handleAPI(w http.ResponseWriter, r *http.Request, store *panel.Store, histo
 	}
 }
 
-func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, indexHTML, appJS []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
+func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store, historyStore *panel.HistoryStore, logStore *panel.LogStore, indexHTML, appJS []byte, limiterMu *sync.Mutex, limiter *panel.LoginRateLimiter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -547,6 +561,23 @@ func handleDashboard(w http.ResponseWriter, r *http.Request, store *panel.Store,
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(nodes)
+
+	case "/api/admin/logs":
+		if !adminEnabled {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !panel.IsAdminAuthenticated(r, adminCfg, time.Now().UTC()) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(logStore.List(time.Now().UTC()))
 
 	case "/healthz":
 		w.WriteHeader(http.StatusOK)

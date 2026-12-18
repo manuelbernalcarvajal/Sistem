@@ -1,4 +1,6 @@
 let currentTab = 'status';
+let historyOffsetDays = 0; // 0 = last 72h, max 27 (covers 30d window)
+let cachedAdminLogs = [];
 const levelColor = { 'Bajo': 'var(--ok)', 'Normal': 'var(--warn)', 'Alto': 'var(--err)' };
 
 function switchTab(tab) {
@@ -8,7 +10,10 @@ function switchTab(tab) {
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
   });
   if (tab === 'history') loadHistory();
-  if (tab === 'admin') loadAdminNodes();
+  if (tab === 'admin') {
+    loadAdminNodes();
+    loadAdminLogs();
+  }
 }
 
 function fmtBytes(b) {
@@ -30,6 +35,14 @@ function fmtDate(iso) {
   if (!iso) return '-';
   const d = new Date(iso);
   return d.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function fmtAgo(iso) {
+  if (!iso) return '-';
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return `hace ${sec}s`;
+  if (sec < 3600) return `hace ${Math.floor(sec / 60)}m`;
+  return `hace ${Math.floor(sec / 3600)}h`;
 }
 
 function escHTML(s) {
@@ -129,20 +142,27 @@ async function loadStatus() {
   }
 }
 
-function buildSparklineSVG(samples, outages) {
-  const w = 320, h = 110, pad = 8;
-  if (!samples || samples.length === 0) {
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}"><text x="50%" y="55%" text-anchor="middle" fill="#8b9bb4" font-size="12">Sin datos históricos todavía</text></svg>`;
+function buildWindowSVG(samples, outages, startMs, endMs) {
+  const w = 320, h = 120, pad = 10;
+  const span = Math.max(endMs - startMs, 1);
+
+  const inWindow = (samples || []).filter(s => {
+    const t = new Date(s.ts).getTime();
+    return t >= startMs && t <= endMs;
+  });
+  const winOutages = (outages || []).filter(o => {
+    const t1 = new Date(o.started_at).getTime();
+    const t2 = new Date(o.ended_at).getTime();
+    return t2 >= startMs && t1 <= endMs;
+  });
+
+  if (inWindow.length === 0) {
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}"><text x="50%" y="55%" text-anchor="middle" fill="#8b9bb4" font-size="12">Sin datos en esta ventana de 72h</text></svg>`;
   }
-  const now = Date.now();
-  const firstTs = new Date(samples[0].ts).getTime();
-  const maxStart = now - 30 * 86400 * 1000;
-  const start = Math.max(maxStart, Math.min(firstTs, now - 5 * 60 * 1000));
-  const span = Math.max(now - start, 1);
 
   const xFor = (ts) => {
     const t = new Date(ts).getTime();
-    const ratio = Math.max(0, Math.min(1, (t - start) / span));
+    const ratio = Math.max(0, Math.min(1, (t - startMs) / span));
     return pad + ratio * (w - 2 * pad);
   };
   const yFor = (pct) => {
@@ -150,25 +170,27 @@ function buildSparklineSVG(samples, outages) {
     return h - pad - (clamped / 100) * (h - 2 * pad);
   };
 
-  const poly = (key) => samples.map(s => `${xFor(s.ts).toFixed(1)},${yFor(s[key]).toFixed(1)}`).join(' ');
+  const poly = (key) => inWindow.map(s => `${xFor(s.ts).toFixed(1)},${yFor(s[key]).toFixed(1)}`).join(' ');
 
-  const outageMarks = (outages || []).map(o => {
+  const day1 = startMs + 24 * 3600 * 1000;
+  const day2 = startMs + 48 * 3600 * 1000;
+  const xDay1 = pad + ((day1 - startMs) / span) * (w - 2 * pad);
+  const xDay2 = pad + ((day2 - startMs) / span) * (w - 2 * pad);
+
+  const outageMarks = winOutages.map(o => {
     const x1 = xFor(o.started_at);
     const x2 = Math.max(x1 + 3, xFor(o.ended_at));
     return `<rect x="${x1.toFixed(1)}" y="${pad}" width="${(x2 - x1).toFixed(1)}" height="${h - 2 * pad}" fill="rgba(239,68,68,0.28)" />`;
   }).join('');
 
   let series = '';
-  if (samples.length === 1) {
-    const s = samples[0];
+  if (inWindow.length === 1) {
+    const s = inWindow[0];
     const cx = xFor(s.ts).toFixed(1);
     series = `
-      <line x1="${pad}" y1="${yFor(s.ram_pct).toFixed(1)}" x2="${cx}" y2="${yFor(s.ram_pct).toFixed(1)}" stroke="#3b82f6" stroke-width="1.8" stroke-dasharray="3,3" />
-      <line x1="${pad}" y1="${yFor(s.cpu_pct).toFixed(1)}" x2="${cx}" y2="${yFor(s.cpu_pct).toFixed(1)}" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="3,3" />
-      <line x1="${pad}" y1="${yFor(s.disk_pct).toFixed(1)}" x2="${cx}" y2="${yFor(s.disk_pct).toFixed(1)}" stroke="#22c55e" stroke-width="1.8" stroke-dasharray="3,3" />
-      <circle cx="${cx}" cy="${yFor(s.ram_pct).toFixed(1)}" r="3" fill="#3b82f6" />
-      <circle cx="${cx}" cy="${yFor(s.cpu_pct).toFixed(1)}" r="3" fill="#f59e0b" />
-      <circle cx="${cx}" cy="${yFor(s.disk_pct).toFixed(1)}" r="3" fill="#22c55e" />`;
+      <circle cx="${cx}" cy="${yFor(s.ram_pct).toFixed(1)}" r="3.5" fill="#3b82f6" />
+      <circle cx="${cx}" cy="${yFor(s.cpu_pct).toFixed(1)}" r="3.5" fill="#f59e0b" />
+      <circle cx="${cx}" cy="${yFor(s.disk_pct).toFixed(1)}" r="3.5" fill="#22c55e" />`;
   } else {
     series = `
       <polyline fill="none" stroke="#3b82f6" stroke-width="1.8" points="${poly('ram_pct')}" />
@@ -178,6 +200,8 @@ function buildSparklineSVG(samples, outages) {
 
   return `
     <svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <line x1="${xDay1.toFixed(1)}" y1="${pad}" x2="${xDay1.toFixed(1)}" y2="${h-pad}" stroke="#1f293d" />
+      <line x1="${xDay2.toFixed(1)}" y1="${pad}" x2="${xDay2.toFixed(1)}" y2="${h-pad}" stroke="#1f293d" />
       <line x1="${pad}" y1="${yFor(50)}" x2="${w-pad}" y2="${yFor(50)}" stroke="#263147" stroke-dasharray="3,3" />
       <line x1="${pad}" y1="${yFor(80)}" x2="${w-pad}" y2="${yFor(80)}" stroke="#263147" stroke-dasharray="3,3" />
       ${outageMarks}
@@ -187,24 +211,41 @@ function buildSparklineSVG(samples, outages) {
 
 async function loadHistory() {
   const container = document.getElementById('history-container');
+  const endMs = Date.now() - historyOffsetDays * 86400 * 1000;
+  const startMs = endMs - 72 * 3600 * 1000;
+
+  document.getElementById('history-range').textContent =
+    `${fmtDate(new Date(startMs).toISOString())} – ${fmtDate(new Date(endMs).toISOString())}`;
+  document.getElementById('btn-hist-next').disabled = historyOffsetDays <= 0;
+  document.getElementById('btn-hist-now').disabled = historyOffsetDays <= 0;
+  document.getElementById('btn-hist-prev').disabled = historyOffsetDays >= 27;
+
   try {
     const res = await fetch('/api/history', { cache: 'no-store' });
     const list = await res.json();
     if (!list || list.length === 0) {
       container.className = '';
-      container.innerHTML = `<div class="empty">No hay historial de los últimos 30 días todavía.</div>`;
+      container.innerHTML = `<div class="empty">No hay historial todavía.</div>`;
       return;
     }
     container.className = 'grid';
     container.innerHTML = list.map(item => {
-      const outagesCount = (item.outages || []).length;
+      const winOutages = (item.outages || []).filter(o => {
+        const t1 = new Date(o.started_at).getTime();
+        const t2 = new Date(o.ended_at).getTime();
+        return t2 >= startMs && t1 <= endMs;
+      }).length;
+      const samples = item.samples || [];
+      const last = samples.length > 0 ? samples[samples.length - 1] : null;
+      const summary = last ? `Último: RAM ${last.ram_pct}% · CPU ${last.cpu_pct}% · Disco ${last.disk_pct}%` : 'Sin muestras';
       return `
         <article class="node-card">
           <div class="node-head">
             <div class="node-name">${escHTML(item.name)}</div>
-            <span class="subtitle">${outagesCount} parones (30d)</span>
+            <span class="subtitle">${winOutages} parones (72h)</span>
           </div>
-          <div class="chart-box">${buildSparklineSVG(item.samples, item.outages)}</div>
+          <div class="chart-box">${buildWindowSVG(item.samples, item.outages, startMs, endMs)}</div>
+          <div class="subtitle">${escHTML(summary)}</div>
         </article>
       `;
     }).join('');
@@ -232,6 +273,7 @@ async function adminLogin() {
   }
   document.getElementById('admin-password').value = '';
   loadAdminNodes();
+  loadAdminLogs();
 }
 
 async function adminLogout() {
@@ -250,8 +292,24 @@ async function loadAdminNodes() {
   const nodes = await res.json();
   document.getElementById('admin-login-box').classList.add('hidden');
   document.getElementById('admin-data-box').classList.remove('hidden');
+
+  let ramFree = 0, ramTot = 0, diskFree = 0, diskTot = 0, pendingTot = 0;
+  nodes.forEach(n => {
+    const r = n.report || {};
+    ramFree += r.ram_usable_bytes || 0;
+    ramTot += r.ram_total_bytes || 0;
+    diskFree += r.disk_usable_bytes || 0;
+    diskTot += r.disk_total_bytes || 0;
+    pendingTot += r.pending_updates || 0;
+  });
+
+  document.getElementById('adm-ram-total').textContent = `${fmtBytes(ramFree)} / ${fmtBytes(ramTot)}`;
+  document.getElementById('adm-disk-total').textContent = `${fmtBytes(diskFree)} / ${fmtBytes(diskTot)}`;
+  document.getElementById('adm-pending-total').textContent = pendingTot;
+
   document.getElementById('admin-tbody').innerHTML = nodes.map(n => {
     const r = n.report || {};
+    const reb = r.reboot_required ? ` · Reinicio (${r.auto_reboot_enabled ? 'sáb' : 'manual'})` : '';
     return `
       <tr>
         <td><strong>${escHTML(n.name)}</strong></td>
@@ -260,20 +318,91 @@ async function loadAdminNodes() {
         <td>v${escHTML(r.agent_version || '-')}</td>
         <td>${fmtBytes(r.ram_usable_bytes)} / ${fmtBytes(r.ram_total_bytes)}</td>
         <td>${fmtBytes(r.disk_usable_bytes)} / ${fmtBytes(r.disk_total_bytes)}</td>
-        <td>${(r.cpu_usage_pct || 0).toFixed(1)}% · ${(r.load_avg_1 || 0).toFixed(2)}</td>
+        <td>${(r.cpu_usage_pct || 0).toFixed(1)}% · ${(r.load_avg_1 || 0).toFixed(2)} / ${(r.load_avg_5 || 0).toFixed(2)} / ${(r.load_avg_15 || 0).toFixed(2)}</td>
         <td>${fmtUptime(r.uptime_seconds)}</td>
-        <td>${r.auto_reboot_enabled ? 'Sí (sáb)' : 'No'}</td>
+        <td>${escHTML(fmtAgo(n.last_seen_at))}</td>
+        <td>${r.pending_updates || 0} paq.${escHTML(reb)}</td>
+        <td>${escHTML(fmtDate(r.last_update_at))} · ${escHTML(r.last_update_status || 'sin historial')}</td>
       </tr>
     `;
   }).join('');
+}
+
+function renderAdminLogs() {
+  const nodeFilter = document.getElementById('log-filter-node').value;
+  const lvlFilter = document.getElementById('log-filter-level').value;
+  const container = document.getElementById('admin-logs-list');
+
+  const filtered = cachedAdminLogs.filter(l => {
+    if (nodeFilter && l.node !== nodeFilter) return false;
+    if (lvlFilter && l.level !== lvlFilter) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="subtitle" style="padding:0.75rem">No hay logs en las últimas 24h con ese filtro.</div>`;
+    return;
+  }
+
+  container.innerHTML = filtered.slice(0, 300).map(l => {
+    const cls = l.level === 'ERROR' ? 'badge-err' : (l.level === 'WARN' ? 'badge-upd' : 'badge-info');
+    return `
+      <div class="log-row">
+        <span class="log-ts">${escHTML(fmtDate(l.ts))}</span>
+        <span class="badge ${cls}">${escHTML(l.level)}</span>
+        <span class="log-node">${escHTML(l.node)}</span>
+        <span class="log-src">[${escHTML(l.source)}]</span>
+        <span class="log-msg">${escHTML(l.message)}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+async function loadAdminLogs() {
+  const res = await fetch('/api/admin/logs', { cache: 'no-store' });
+  if (!res.ok) return;
+  cachedAdminLogs = (await res.json()) || [];
+
+  const nodeSelect = document.getElementById('log-filter-node');
+  const prev = nodeSelect.value;
+  const uniqueNodes = [...new Set(cachedAdminLogs.map(l => l.node))].sort();
+  nodeSelect.innerHTML = `<option value="">Todos los nodos</option>` +
+    uniqueNodes.map(n => `<option value="${escHTML(n)}">${escHTML(n)}</option>`).join('');
+  if (uniqueNodes.includes(prev)) nodeSelect.value = prev;
+
+  renderAdminLogs();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tab-status').addEventListener('click', () => switchTab('status'));
   document.getElementById('tab-history').addEventListener('click', () => switchTab('history'));
   document.getElementById('tab-admin').addEventListener('click', () => switchTab('admin'));
+
+  document.getElementById('btn-hist-prev').addEventListener('click', () => {
+    if (historyOffsetDays < 27) {
+      historyOffsetDays = Math.min(27, historyOffsetDays + 3);
+      loadHistory();
+    }
+  });
+  document.getElementById('btn-hist-next').addEventListener('click', () => {
+    if (historyOffsetDays > 0) {
+      historyOffsetDays = Math.max(0, historyOffsetDays - 3);
+      loadHistory();
+    }
+  });
+  document.getElementById('btn-hist-now').addEventListener('click', () => {
+    historyOffsetDays = 0;
+    loadHistory();
+  });
+
   document.getElementById('btn-admin-login').addEventListener('click', adminLogin);
   document.getElementById('btn-admin-logout').addEventListener('click', adminLogout);
+  document.getElementById('btn-admin-refresh').addEventListener('click', () => {
+    loadAdminNodes();
+    loadAdminLogs();
+  });
+  document.getElementById('log-filter-node').addEventListener('change', renderAdminLogs);
+  document.getElementById('log-filter-level').addEventListener('change', renderAdminLogs);
 
   function updateClock() {
     document.getElementById('live-clock').textContent = new Date().toLocaleTimeString('es-ES');
@@ -285,6 +414,9 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(() => {
     if (currentTab === 'status') loadStatus();
     else if (currentTab === 'history') loadHistory();
-    else if (currentTab === 'admin') loadAdminNodes();
+    else if (currentTab === 'admin') {
+      loadAdminNodes();
+      loadAdminLogs();
+    }
   }, 15000);
 });

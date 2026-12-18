@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/manuelbernalcarvajal/Sistem/internal/protocol"
 )
 
 const (
@@ -116,6 +118,62 @@ func (h *HistoryStore) RecordSample(keyID, name string, ramPct, cpuPct, diskPct 
 	})
 	h.pruneNodeLocked(nh, now.Add(-HistoryRetention))
 	_ = h.saveLocked()
+}
+
+func (h *HistoryStore) AddBufferedSamples(keyID, name string, samples []protocol.BufferedSample, now time.Time) {
+	if len(samples) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	nh, ok := h.data.Nodes[keyID]
+	if !ok {
+		nh = &NodeHistory{KeyID: keyID, Name: name}
+		h.data.Nodes[keyID] = nh
+	}
+	nh.Name = name
+
+	cutoff := now.Add(-HistoryRetention)
+	sort.Slice(samples, func(i, j int) bool {
+		return samples[i].Timestamp.Before(samples[j].Timestamp)
+	})
+
+	changed := false
+	for _, bs := range samples {
+		if bs.Timestamp.Before(cutoff) || bs.Timestamp.After(now.Add(2*time.Minute)) {
+			continue
+		}
+		dup := false
+		for _, existing := range nh.Samples {
+			diff := existing.Timestamp.Sub(bs.Timestamp)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff < SampleInterval {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		nh.Samples = append(nh.Samples, HistorySample{
+			Timestamp: bs.Timestamp,
+			RAMPct:    bs.RAMPct,
+			CPUPct:    bs.CPUPct,
+			DiskPct:   bs.DiskPct,
+		})
+		changed = true
+	}
+
+	if changed {
+		sort.Slice(nh.Samples, func(i, j int) bool {
+			return nh.Samples[i].Timestamp.Before(nh.Samples[j].Timestamp)
+		})
+		h.pruneNodeLocked(nh, cutoff)
+		_ = h.saveLocked()
+	}
 }
 
 func (h *HistoryStore) RecordOutage(keyID, name string, startedAt, endedAt, now time.Time) {

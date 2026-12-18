@@ -362,12 +362,15 @@ func cmdUpdateNow() {
 }
 
 func runDaemon() {
+	logCollector := NewLogCollector()
+	log.SetOutput(io.MultiWriter(os.Stderr, logCollector))
 	log.Printf("Starting sistem-agent %s", Version)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	var mu sync.Mutex
 	st := loadState()
+	pendingBuf := NewPendingBuffer(defaultPendingPath)
 	var updating bool
 	var retryDeadline time.Time
 	var retryAttempt int
@@ -468,12 +471,22 @@ func runDaemon() {
 		mu.Unlock()
 
 		report := buildReport(metrics, curTZ, curLoc, curNext, curState, !cfg.DisableAutoReboot, curUpdating, outage)
+		batchSamples := pendingBuf.PeekBatch(80)
+		batchLogs := logCollector.CollectBatch(ctx)
+		report.BufferedSamples = batchSamples
+		report.Logs = batchLogs
+
 		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		if err := sendReport(rctx, cfg, report); err != nil {
 			log.Printf("Telemetry send error: %v", err)
+			ramPct, cpuPct, diskPct := computeMetricPercentages(metrics)
+			pendingBuf.AddSample(now, ramPct, cpuPct, diskPct)
 			return
 		}
+
+		pendingBuf.AckBatch(len(batchSamples))
+		logCollector.AckBatch(len(batchLogs))
 
 		mu.Lock()
 		st.LastReportSentAt = &now
@@ -515,6 +528,9 @@ func runDaemon() {
 			st.PendingUpdates = count
 			st.NeedsReboot = needsReb
 			st.LastCheckAt = &now
+			if count == 0 && strings.HasPrefix(st.LastUpdateStatus, "error:") {
+				st.LastUpdateStatus = "ok (resuelto)"
+			}
 			_ = saveJSONFile(defaultStatePath, st, 0644)
 			mu.Unlock()
 
@@ -796,4 +812,15 @@ func shortError(err error) string {
 		s = s[:67] + "..."
 	}
 	return "error: " + s
+}
+
+func computeMetricPercentages(m telemetry.SystemMetrics) (ramPct, cpuPct, diskPct int) {
+	if m.RAMTotalBytes > 0 {
+		ramPct = int(((m.RAMTotalBytes - m.RAMUsableBytes) * 100) / m.RAMTotalBytes)
+	}
+	cpuPct = int(m.CPUUsagePct + 0.5)
+	if m.DiskTotalBytes > 0 {
+		diskPct = int(((m.DiskTotalBytes - m.DiskUsableBytes) * 100) / m.DiskTotalBytes)
+	}
+	return ramPct, cpuPct, diskPct
 }

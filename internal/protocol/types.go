@@ -31,11 +31,27 @@ type TelemetryReport struct {
 	NextUpdateAt      time.Time    `json:"next_update_at"`
 	LastUpdateAt      *time.Time   `json:"last_update_at,omitempty"`
 	LastUpdateStatus  string       `json:"last_update_status,omitempty"`
-	RebootRequired    bool         `json:"reboot_required,omitempty"`
-	RebootScheduledAt *time.Time   `json:"reboot_scheduled_at,omitempty"`
-	AutoRebootEnabled bool         `json:"auto_reboot_enabled"`
-	Updating          bool         `json:"updating,omitempty"`
-	Outage            *OutageEvent `json:"outage,omitempty"`
+	RebootRequired    bool             `json:"reboot_required,omitempty"`
+	RebootScheduledAt *time.Time       `json:"reboot_scheduled_at,omitempty"`
+	AutoRebootEnabled bool             `json:"auto_reboot_enabled"`
+	Updating          bool             `json:"updating,omitempty"`
+	Outage            *OutageEvent     `json:"outage,omitempty"`
+	BufferedSamples   []BufferedSample `json:"buffered_samples,omitempty"`
+	Logs              []LogEntry       `json:"logs,omitempty"`
+}
+
+type BufferedSample struct {
+	Timestamp time.Time `json:"ts"`
+	RAMPct    int       `json:"ram_pct"`
+	CPUPct    int       `json:"cpu_pct"`
+	DiskPct   int       `json:"disk_pct"`
+}
+
+type LogEntry struct {
+	Timestamp time.Time `json:"ts"`
+	Source    string    `json:"source"`
+	Level     string    `json:"level"`
+	Message   string    `json:"message"`
 }
 
 // NodeStatus is the internal view model stored by the panel.
