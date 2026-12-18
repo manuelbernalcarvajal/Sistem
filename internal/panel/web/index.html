@@ -116,6 +116,15 @@
       background: var(--surface); border: 1px dashed var(--border);
       border-radius: 12px; padding: 2.5rem; text-align: center; color: var(--muted);
     }
+    .live-wrap { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.875rem; }
+    .live-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
     code { background: var(--surface-2); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.82rem; color: var(--text); }
   </style>
 </head>
@@ -126,7 +135,12 @@
         <h1>Sistem — Panel de Estado</h1>
         <div class="subtitle">Monitorización segura y actualizaciones nocturnas desatendidas</div>
       </div>
-      <div class="subtitle" id="last-refresh">Actualizando...</div>
+      <div class="live-wrap">
+        <span class="live-dot"></span>
+        <span id="live-clock">--:--:--</span>
+        <span>·</span>
+        <span id="last-refresh">Actualizando...</span>
+      </div>
     </header>
 
     <nav class="tabs">
@@ -439,11 +453,18 @@
       }).join('');
     }
 
+    function updateClock() {
+      document.getElementById('live-clock').textContent = new Date().toLocaleTimeString('es-ES');
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
     loadStatus();
     setInterval(() => {
       if (currentTab === 'status') loadStatus();
       else if (currentTab === 'history') loadHistory();
-    }, 30000);
+      else if (currentTab === 'admin') loadAdminNodes();
+    }, 15000);
   </script>
 </body>
 </html>
